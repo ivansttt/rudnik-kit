@@ -1,0 +1,20 @@
+records c9d66b935f763d6063d004204ad6ac9f1f709a96
+tests/test_build.py  its record names rudnik/spec.py
+tests/test_cli.py  its record names rudnik/plan.py
+tests/test_demo.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_doctor.py  its record names tests/test_plan_check.py
+tests/test_doctor_misses.py  its record names tests/test_plan_check.py
+tests/test_gate.py  its record names rudnik/spec.py
+tests/test_gate_quoting.py  its record names rudnik/spec.py
+tests/test_land.py  its record names rudnik/plan.py
+tests/test_land_edges.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_order.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_order_bytes.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_plan.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_plan_check.py  the spec names it
+tests/test_plan_moved.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_plan_verb.py  its record names rudnik/plan.py
+tests/test_review.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_review_edges.py  its record names rudnik/plan.py
+tests/test_steps.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md
+tests/test_tree.py  its record names specs/58-the-planner-reads-a-path-and-a-size-one-way.md

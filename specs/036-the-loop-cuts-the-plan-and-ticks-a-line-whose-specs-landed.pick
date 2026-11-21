@@ -1,0 +1,25 @@
+records 51ca54de6ce4f87b7563c7e973344698ec7f594c
+tests/test_add.py  its record names tests/test_plan_tick.py
+tests/test_beat.py  its record names rudnik/loop.py
+tests/test_build.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_demo.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_doctor.py  its record names tests/test_plan_tick.py
+tests/test_doctor_misses.py  its record names tests/test_plan_tick.py
+tests/test_gate.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_land.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_land_edges.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_loop.py  its record names rudnik/plan.py
+tests/test_loop_in_process.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_order.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_order_bytes.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_plan.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_plan_moved.py  its record names rudnik/spec.py
+tests/test_plan_tick.py  the spec names it
+tests/test_plan_verb.py  its record names rudnik/plan.py
+tests/test_review.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_review_edges.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_service.py  its record names tests/test_plan_tick.py
+tests/test_steps.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_stops.py  it failed last time
+tests/test_tree.py  its record names specs/036-the-loop-cuts-the-plan-and-ticks-a-line-whose-specs-landed.md
+tests/test_waits.py  its record names rudnik/loop.py

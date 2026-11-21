@@ -1,0 +1,8 @@
+records 6d732d272574569590beb9afa4aaf0119e04dfc5
+tests/real/test_real.py  the spec names it
+tests/test_add.py  its record names tests/real/kit.py
+tests/test_demo.py  its record names tests/real/kit.py
+tests/test_doctor.py  its record names tests/real/kit.py
+tests/test_doctor_misses.py  its record names tests/real/kit.py
+tests/test_real_recipes.py  the spec names it
+tests/test_service.py  its record names tests/real/kit.py

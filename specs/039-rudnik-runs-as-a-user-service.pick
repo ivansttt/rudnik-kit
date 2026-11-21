@@ -1,0 +1,21 @@
+records 39fac716ed85a1db78fbc4ea798df49f26cec54a
+tests/test_add.py  its record names tests/test_service.py
+tests/test_build.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_demo.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_doctor.py  its record names tests/test_service.py
+tests/test_doctor_misses.py  its record names tests/test_service.py
+tests/test_gate.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_land.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_land_edges.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_loop.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_loop_in_process.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_order.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_order_bytes.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_plan.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_plan_moved.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_plan_verb.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_review.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_review_edges.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_service.py  the spec names it
+tests/test_steps.py  its record names specs/039-rudnik-runs-as-a-user-service.md
+tests/test_tree.py  its record names specs/039-rudnik-runs-as-a-user-service.md

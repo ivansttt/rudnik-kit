@@ -1,0 +1,15 @@
+records d6112f6736bcbed33dfb4aaf1351d7572d4b9463
+tests/test_build.py  its record names specs/52-025-review-left.md
+tests/test_demo.py  its record names specs/52-025-review-left.md
+tests/test_gate.py  its record names specs/52-025-review-left.md
+tests/test_land.py  the spec names it
+tests/test_land_edges.py  the spec names it
+tests/test_order.py  its record names specs/52-025-review-left.md
+tests/test_order_bytes.py  its record names specs/52-025-review-left.md
+tests/test_plan.py  its record names specs/52-025-review-left.md
+tests/test_plan_moved.py  its record names specs/52-025-review-left.md
+tests/test_plan_verb.py  its record names specs/52-025-review-left.md
+tests/test_review.py  its record names specs/52-025-review-left.md
+tests/test_review_edges.py  its record names specs/52-025-review-left.md
+tests/test_steps.py  its record names specs/52-025-review-left.md
+tests/test_tree.py  its record names specs/52-025-review-left.md

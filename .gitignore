@@ -1,0 +1,25 @@
+ref/
+.work
+out
+err
+prompt.md
+__pycache__/
+.venv/
+dist/
+shots/
+node_modules/
+target/
+.hypothesis/
+.pytest_cache/
+.ruff_cache/
+
+# The gate's own folder, its TMPDIR among it: a test that copies the untracked tree (test_rehearse) copied GBs of
+# other units' files from it and timed out.
+.gate-work/
+
+# uv sync leaves a lock; the tree does not carry it.
+uv.lock
+
+# The private kit's copies; a kit that writes them again adds nothing to the tree.
+.claude/skills/
+.claude/kit-copies

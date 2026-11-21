@@ -1,0 +1,4 @@
+records 4a8f8292166980932d798d3d7bfbf2483d9ea21a
+tests/test_install.py  its record names install.sh
+tests/test_install_check.py  the spec names it
+tests/test_install_source.py  its record names install.sh

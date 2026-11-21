@@ -1,0 +1,18 @@
+[project]
+name = "rudnik-workers"
+version = "0.1.0"
+description = "Rudnik's workers: each feature adds its entry points as one fragment in pyproject.toml.d."
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["rudnik"]
+# hatch_build.py puts the entry points together from pyproject.toml.d/*.toml at every build.
+dynamic = ["entry-points"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata.hooks.custom]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rudnik_workers"]

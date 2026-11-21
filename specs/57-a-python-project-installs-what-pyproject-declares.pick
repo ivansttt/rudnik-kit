@@ -1,0 +1,19 @@
+records 6286396a961567317bc837dd1b055db2978c4db1
+tests/test_add.py  the spec names it
+tests/test_build.py  its record names rudnik/verbs/add.py
+tests/test_demo.py  its record names rudnik/verbs/add.py
+tests/test_demo_edges.py  its record names rudnik/verbs/add.py
+tests/test_feature.py  its record names rudnik/verbs/add.py
+tests/test_gate.py  its record names rudnik/verbs/add.py
+tests/test_land.py  its record names rudnik/verbs/add.py
+tests/test_land_edges.py  its record names rudnik/verbs/add.py
+tests/test_order.py  its record names specs/018-add-brings-a-project-in.md
+tests/test_order_bytes.py  its record names specs/018-add-brings-a-project-in.md
+tests/test_plan.py  its record names specs/018-add-brings-a-project-in.md
+tests/test_plan_moved.py  its record names specs/018-add-brings-a-project-in.md
+tests/test_plan_verb.py  its record names specs/018-add-brings-a-project-in.md
+tests/test_review.py  its record names specs/018-add-brings-a-project-in.md
+tests/test_review_edges.py  its record names rudnik/verbs/add.py
+tests/test_steps.py  its record names rudnik/verbs/add.py
+tests/test_tree.py  its record names specs/018-add-brings-a-project-in.md
+tests/test_tree_take_refusals.py  its record names rudnik/verbs/add.py

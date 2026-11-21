@@ -1,0 +1,11 @@
+records f03125e7924bda1efa7f2feea6d4af283c2a1e9d
+tests/test_build.py  its record names specs/80-the-rehearsal-box-has-what-the-readme-asks.md
+tests/test_demo.py  its record names specs/80-the-rehearsal-box-has-what-the-readme-asks.md
+tests/test_hand.py  its record names specs/80-the-rehearsal-box-has-what-the-readme-asks.md
+tests/test_loop.py  its record names specs/80-the-rehearsal-box-has-what-the-readme-asks.md
+tests/test_plan.py  its record names specs/80-the-rehearsal-box-has-what-the-readme-asks.md
+tests/test_privacy_commits.py  its record names README.md
+tests/test_readme.py  it failed last time
+tests/test_rehearse.py  the spec names it
+tests/test_rehearse_plea_judged.py  it failed last time
+tests/test_review.py  its record names specs/80-the-rehearsal-box-has-what-the-readme-asks.md

@@ -1,0 +1,20 @@
+records 3ce23d17e300a07a9e67995000861157bdd1ec13
+tests/test_add.py  its record names tests/test_loop.py
+tests/test_build.py  its record names specs/60-026-review-left.md
+tests/test_demo.py  its record names specs/60-026-review-left.md
+tests/test_doctor.py  its record names tests/test_loop.py
+tests/test_doctor_misses.py  its record names tests/test_loop.py
+tests/test_gate.py  its record names specs/60-026-review-left.md
+tests/test_land.py  its record names specs/60-026-review-left.md
+tests/test_land_edges.py  its record names specs/60-026-review-left.md
+tests/test_loop.py  the spec names it
+tests/test_loop_in_process.py  its record names rudnik/loop.py
+tests/test_order.py  its record names specs/60-026-review-left.md
+tests/test_order_bytes.py  its record names specs/60-026-review-left.md
+tests/test_plan.py  its record names specs/60-026-review-left.md
+tests/test_plan_moved.py  its record names specs/60-026-review-left.md
+tests/test_plan_verb.py  its record names specs/60-026-review-left.md
+tests/test_review.py  its record names specs/60-026-review-left.md
+tests/test_review_edges.py  its record names specs/60-026-review-left.md
+tests/test_steps.py  its record names specs/60-026-review-left.md
+tests/test_tree.py  its record names specs/60-026-review-left.md

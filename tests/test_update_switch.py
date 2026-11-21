@@ -1,0 +1,320 @@
+"""The update plug-in switches a proved release in the loop and puts back a bad one (spec 115).
+
+The box, its temp origin and the stand-ins are tests/test_update_release.py's `Box` and `Stand`, imported. The loop's pass is
+the plug-in's `rudnik.ticks` entry point `update`, ticked as the loop ticks it, in a process whose sys.argv is `rudnik run`.
+`uv tool install` writes the stand-in rudnik into UV_TOOL_BIN_DIR, a folder of the test's own; a decoy `rudnik` that records
+its runs is first on PATH. os.execv and os._exit are stubbed to record their calls (with the log's last result at that moment)
+and return. The stamp is moved back an hour between the loop's passes.
+
+Spec 194: the walk opens on an origin with no tag above v0.1.0, then makes v0.2.0 again with a CHANGELOG.md, whose section
+`rudnik update` prints under the proved line. It ends on the kit's own CHANGELOG.md, which opens at 0.1.0."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from test_update_release import (  # pyright: ignore[reportImplicitRelativeImport]
+    EXTRA,
+    PROVED,
+    RED_LINE,
+    Box,
+    mentioned,
+)
+
+from rudnik import cli
+
+PROJECT = "demo"
+FEATURE = "7-busy"
+
+_DECOY = """#!/bin/sh
+printf '%s\\n' "$0 $*" >> {runs}
+exit 0
+"""
+
+
+def _path(call: dict[str, object], arg: str) -> Path:
+    text = arg.split(" @ ")[-1].removeprefix("file://")
+    return Path(str(call["cwd"]), text).resolve()
+
+
+def withs(call: dict[str, object]) -> set[Path]:
+    """The paths a uv call passes with --with (`--with P` or `--with=P`), resolved in its cwd."""
+    argv = [str(arg) for arg in call["argv"]]  # pyright: ignore[reportGeneralTypeIssues]
+    found: set[Path] = set()
+    for at, arg in enumerate(argv):
+        if arg == "--with" and at + 1 < len(argv):
+            found.add(_path(call, argv[at + 1]))
+        elif arg.startswith("--with="):
+            found.add(_path(call, arg.removeprefix("--with=")))
+    return found
+
+
+def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    box = Box(tmp_path, monkeypatch)
+    stand = box.stand
+    tools = (box.tmp / "tools").resolve()
+    tools.mkdir()
+    box.env["UV_TOOL_BIN_DIR"] = str(tools)
+    installed = tools / "rudnik"
+    decoy_runs = box.tmp / "decoy-runs"
+    decoy = Path(box.env["PATH"].split(os.pathsep)[0]) / "rudnik"
+    _ = decoy.write_text(_DECOY.format(runs=decoy_runs), encoding="utf-8")
+    decoy.chmod(0o755)
+
+    execs: list[tuple[str, list[str], object]] = []
+    exits: list[tuple[int, object]] = []
+
+    def last_result() -> object:
+        log = box.log()
+        return log[-1]["result"] if log else None
+
+    def execv(path: str, args: list[str]) -> None:
+        execs.append((str(path), [str(arg) for arg in args], last_result()))
+
+    def exit_(code: int) -> None:
+        exits.append((code, last_result()))
+
+    monkeypatch.setattr(os, "execv", execv)
+    monkeypatch.setattr(os, "_exit", exit_)
+    monkeypatch.setattr(sys, "argv", ["rudnik", "run"])
+
+    def project(busy: bool) -> None:
+        """Project demo on this box (a clone under the state folder) with one feature, a child in its status when busy."""
+        main = box.state / PROJECT / "main"
+        if not (main / ".git").exists():
+            main.mkdir(parents=True)
+            _ = box.git(main, "init", "-q")
+        work = box.state / PROJECT / "features" / FEATURE / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        status: dict[str, object] = {"spec": FEATURE}
+        if busy:
+            status["child"] = {"pid": os.getpid(), "starting": 1}
+        _ = (work / "status.json").write_text(json.dumps(status), encoding="utf-8")
+
+    def age() -> None:
+        """The stamp moved back an hour (and a minute), when there is one."""
+        stamp = box.updates / "stamp"
+        if stamp.exists():
+            then = stamp.stat().st_mtime - 3660
+            os.utime(stamp, (then, then))
+
+    def tick() -> str:
+        """One loop pass: the plug-in's `update` tick, as the loop ticks it; what it printed."""
+        _ = capsys.readouterr()
+        with box.use():
+            found = [e for e in cli.plugins(cli.PLUGIN_TICKS) if e.name == "update"]
+            assert len(found) == 1, f"no rudnik.ticks entry point update: {found}"
+            found[0].load().tick(PROJECT)
+        said = capsys.readouterr()
+        return said.out + said.err
+
+    def tool_installs(since: int) -> list[dict[str, object]]:
+        return [
+            call
+            for call in stand.uv_calls()[since:]
+            if call["argv"][:2] == ["tool", "install"]  # pyright: ignore[reportIndexIssue]
+        ]
+
+    def proofs(since: int) -> list[dict[str, object]]:
+        return [
+            call
+            for call in stand.uv_calls()[since:]
+            if call["argv"][:1] == ["venv"]  # pyright: ignore[reportIndexIssue]
+            or call["argv"][:2] == ["pip", "install"]  # pyright: ignore[reportIndexIssue]
+        ]
+
+    def installs_tree(call: dict[str, object], tag: str) -> None:
+        tree = (box.updates / tag / "tree").resolve()
+        assert "--force" in call["argv"], call  # pyright: ignore[reportOperatorIssue]
+        assert tree in mentioned(call), (tag, call)
+        assert withs(call) == {tree / EXTRA}, (tag, call)
+
+    def put_back(call: dict[str, object]) -> None:
+        installs_tree(call, "v0.1.0")
+        version = box.updates / "v0.1.0" / "tree" / "pyproject.toml"
+        assert 'version = "0.1.0"' in version.read_text(encoding="utf-8")
+
+    def kept() -> None:
+        assert (box.updates / "v0.2.0" / "proved").is_file()
+        assert "v0.2.0" not in box.rejected(), box.rejected()
+
+    def installed_doctors(since: int) -> list[list[str]]:
+        runs = [run.split() for run in stand.doctor_runs()[since:]]
+        return [run for run in runs if Path(run[0]).resolve() == installed]
+
+    # v0.2.0 deleted from origin, the checkout and the work clone: origin carries no tag above v0.1.0. With the box idle,
+    # `rudnik update` and a loop tick each log `none` and switch nothing: no uv call, no doctor run, no execv or _exit.
+    project(busy=False)
+    _ = box.git(box.origin, "tag", "-d", "v0.2.0")
+    for clone in (box.checkout, box.work):
+        if box.git(clone, "tag", "-l", "v0.2.0"):
+            _ = box.git(clone, "tag", "-d", "v0.2.0")
+    assert "v0.2.0" not in box.git(box.checkout, "ls-remote", "--tags", "origin")
+    code, said = box.update(capsys)
+    assert code == 0, said
+    assert "v0.1.0 is the newest" in said, said
+    assert (box.log()[-1]["result"], box.log()[-1]["to"]) == ("none", None), box.log()
+    age()
+    lines = len(box.log())
+    said = tick()
+    assert len(box.log()) == lines + 1 and box.log()[-1]["result"] == "none", said
+    assert stand.uv_calls() == [] and stand.doctor_runs() == [], said
+    assert execs == [] and exits == [], said
+
+    # v0.2.0 made again on the work clone, its tree with a CHANGELOG.md, and pushed. By hand it is proved, and the proved
+    # line is followed by its version's section, blank lines dropped, each line indented two spaces, the next section not.
+    _ = (box.work / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 0.2.0 — 20 Nov 2026\n\n- the walk's own line\n\n"
+        "## 0.1.0 — 20 Nov 2026\n\n- the first release's line\n",
+        encoding="utf-8",
+    )
+    box.release("v0.2.0")
+    code, said = box.update(capsys)
+    assert code == 0, said
+    proved = PROVED.format(tag="v0.2.0")
+    assert f"{proved}\n  - the walk's own line\n" in said, said
+    assert "the first release's line" not in said, said
+    kept()
+
+    # A further `rudnik update` on the proved tag, the box idle, runs no `uv tool install`.
+    code, said = box.update(capsys)
+    assert code == 0, said
+    assert box.log()[-1]["result"] == "waiting", box.log()
+    assert tool_installs(0) == [] and execs == [] and exits == [], stand.uv_calls()
+
+    # A feature with a child holds the switch: result waiting, the proof kept, nothing installed or proved again.
+    project(busy=True)
+    age()
+    calls, runs, lines = len(stand.uv_calls()), len(stand.doctor_runs()), len(box.log())
+    said = tick()
+    assert len(box.log()) == lines + 1, box.log()
+    assert (box.log()[-1]["result"], box.log()[-1]["to"]) == ("waiting", "v0.2.0")
+    assert tool_installs(calls) == [] and proofs(calls) == [], stand.uv_calls()
+    assert stand.doctor_runs()[runs:] == [] and execs == [] and exits == []
+    kept()
+    assert (box.updates / "stamp").exists()
+
+    # A tick within the hour of the last pass does nothing, idle box or not.
+    project(busy=False)
+    calls, runs, lines = len(stand.uv_calls()), len(stand.doctor_runs()), len(box.log())
+    said = tick()
+    assert len(box.log()) == lines, box.log()
+    assert stand.uv_calls()[calls:] == [] and stand.doctor_runs()[runs:] == [], said
+    assert execs == [] and exits == []
+
+    # The next pass, the box idle, switches with no second proof. Every `uv tool install` exits 1: no installed doctor runs,
+    # the put-back on the v0.1.0 tree fails too, and the loop ends with os._exit(1) once the result is logged.
+    stand.fail("tool", "install")
+    age()
+    calls, runs, lines = len(stand.uv_calls()), len(stand.doctor_runs()), len(box.log())
+    said = tick()
+    switch, back = tool_installs(calls)
+    installs_tree(switch, "v0.2.0")
+    put_back(back)
+    assert proofs(calls) == [] and stand.doctor_runs()[runs:] == [], said
+    assert "update: put back failed:" in said, said
+    assert exits == [(1, "not-yet")], exits
+    assert execs == []
+    assert len(box.log()) == lines + 1 and box.log()[-1]["result"] == "not-yet"
+    kept()
+    (stand.folder / "fails").unlink()
+    exits.clear()
+
+    # An installed doctor that cannot start puts back the same way; the loop goes on and v0.2.0 is not yet.
+    stand.doctor("dead")
+    age()
+    calls, lines = len(stand.uv_calls()), len(box.log())
+    said = tick()
+    switch, back = tool_installs(calls)
+    installs_tree(switch, "v0.2.0")
+    put_back(back)
+    assert proofs(calls) == [], stand.uv_calls()[calls:]
+    assert "update: v0.2.0 not yet:" in said, said
+    assert exits == [] and execs == []
+    assert len(box.log()) == lines + 1 and box.log()[-1]["result"] == "not-yet"
+    kept()
+
+    # A red installed doctor puts back the same way and rejects v0.2.0.
+    stand.doctor("red")
+    age()
+    calls, runs, lines = len(stand.uv_calls()), len(stand.doctor_runs()), len(box.log())
+    said = tick()
+    switch, back = tool_installs(calls)
+    installs_tree(switch, "v0.2.0")
+    put_back(back)
+    assert installed_doctors(runs) == [[str(installed), "doctor"]], stand.doctor_runs()[
+        runs:
+    ]
+    assert f"update: v0.2.0 rejected: {RED_LINE}" in said, said
+    assert "v0.2.0" in box.rejected(), box.rejected()
+    assert exits == [] and execs == []
+    assert len(box.log()) == lines + 1 and box.log()[-1]["result"] == "rejected"
+
+    # It is never proved or switched again.
+    stand.doctor("green")
+    age()
+    calls, runs = len(stand.uv_calls()), len(stand.doctor_runs())
+    said = tick()
+    assert tool_installs(calls) == [] and proofs(calls) == [], stand.uv_calls()[calls:]
+    assert stand.doctor_runs()[runs:] == [] and execs == [] and exits == [], said
+    assert box.log()[-1]["result"] == "none", box.log()
+
+    # In a fresh state folder, a green installed doctor: the switch logged, then os.execv of <UV_TOOL_BIN_DIR>/rudnik with
+    # the same arguments. The rudnik first on PATH never ran.
+    box.state = box.tmp / "fresh-state"
+    box.updates = box.state / "update"
+    box.env["RUDNIK_STATE"] = str(box.state)
+    box.state.mkdir()
+    project(busy=False)
+    code, said = box.update(capsys)
+    assert code == 0, said
+    assert PROVED.format(tag="v0.2.0") in said, said
+    age()
+    calls, runs, lines = len(stand.uv_calls()), len(stand.doctor_runs()), len(box.log())
+    said = tick()
+    (switch,) = tool_installs(calls)
+    installs_tree(switch, "v0.2.0")
+    assert proofs(calls) == [], stand.uv_calls()[calls:]
+    assert installed_doctors(runs) == [[str(installed), "doctor"]], stand.doctor_runs()[
+        runs:
+    ]
+    assert "-> v0.2.0" in said, said
+    assert len(execs) == 1, execs
+    path, args, logged = execs[0]
+    assert Path(path) == installed, execs
+    assert args[1:] == ["run"], execs
+    assert logged == "switched", execs
+    assert exits == []
+    assert len(box.log()) == lines + 1 and box.log()[-1]["result"] == "switched"
+    assert not decoy_runs.exists(), decoy_runs.read_text(encoding="utf-8")
+    assert not any(
+        box.checkout / EXTRA in mentioned(call) for call in stand.uv_calls()
+    ), stand.uv_calls()
+
+    # The kit's own release: CHANGELOG.md has one 0.1.0 section, pyproject.toml says 0.1.0, and tools/privacy.py passes it.
+    notes = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert len(re.findall(r"^## 0\.1\.0", notes, re.MULTILINE)) == 1, notes
+    with open(ROOT / "pyproject.toml", "rb") as pyproject:
+        assert tomllib.load(pyproject)["project"]["version"] == "0.1.0"
+    privacy = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "privacy.py"), "CHANGELOG.md"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+    )
+    assert privacy.returncode == 0, privacy.stdout + privacy.stderr

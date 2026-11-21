@@ -1,0 +1,26 @@
+records 3d9a6ebeec1c5e75eec805969f85856e517f21b2
+tests/test_add.py  its record names tests/test_board.py
+tests/test_beat.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_board.py  the spec names it
+tests/test_build.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_demo.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_doctor.py  its record names tests/test_board.py
+tests/test_doctor_misses.py  its record names tests/test_board.py
+tests/test_gate.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_gpu.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_hand.py  it failed last time
+tests/test_land.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_land_edges.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_ledger_contract.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_loop.py  it failed last time
+tests/test_order.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_order_bytes.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_plan.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_plan_moved.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_plan_tick.py  it failed last time
+tests/test_plan_verb.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_rehearse.py  its record names plugins/board/pyproject.toml
+tests/test_rehearse_plea_judged.py  its record names plugins/board/pyproject.toml
+tests/test_report.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_review.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md
+tests/test_review_edges.py  its record names specs/101-the-board-shows-the-plan-every-box-and-every-seat.md

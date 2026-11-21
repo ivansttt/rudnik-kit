@@ -1,0 +1,5 @@
+[project.entry-points."rudnik.ticks"]
+workers = "rudnik_workers"
+
+[project.entry-points."rudnik.verbs"]
+workers = "rudnik_workers"

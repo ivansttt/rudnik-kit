@@ -1,0 +1,11 @@
+records 9a85c8e0df15bfb314cac59a234b84f8fbad02c2
+tests/test_cli.py  its record names rudnik/sandbox.py
+tests/test_creds.py  its record names rudnik/sandbox.py
+tests/test_image_edges.py  its record names rudnik/sandbox.py
+tests/test_order.py  its record names specs/49-020-review-left.md
+tests/test_order_bytes.py  its record names specs/49-020-review-left.md
+tests/test_plan_check.py  its record names rudnik/sandbox.py
+tests/test_sandbox_sweep_empty.py  the spec names it
+tests/test_tree.py  it failed last time
+tests/test_tree_give.py  its record names rudnik/build.py
+tests/test_tree_take_refusals.py  its record names rudnik/build.py

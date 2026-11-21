@@ -1,0 +1,2 @@
+[project.entry-points."rudnik.verbs"]
+seat = "rudnik_workers:seat"

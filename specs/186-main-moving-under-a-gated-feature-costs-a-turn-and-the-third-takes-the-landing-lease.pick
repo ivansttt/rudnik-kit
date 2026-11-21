@@ -1,0 +1,15 @@
+records e01c686a249e2385ab378b259fe31ed6892b8f6e
+tests/test_add.py  its record names tests/test_land_edges.py
+tests/test_alerts_stop.py  its record names rudnik/land.py
+tests/test_doctor.py  its record names tests/test_land_edges.py
+tests/test_doctor_misses.py  its record names tests/test_land_edges.py
+tests/test_land_edges.py  the spec names it
+tests/test_lock.py  its record names rudnik/ledger.py
+tests/test_lock_freeze.py  its record names tests/test_land_edges.py
+tests/test_module_budget.py  the spec names it
+tests/test_plugins_skipped.py  its record names rudnik/land.py
+tests/test_privacy.py  its record names tests/test_module_budget.py
+tests/test_report.py  its record names rudnik/land.py
+tests/test_service.py  its record names tests/test_land_edges.py
+tests/test_waits.py  the spec names it
+tests/test_workers_spread.py  its record names tests/test_land_edges.py

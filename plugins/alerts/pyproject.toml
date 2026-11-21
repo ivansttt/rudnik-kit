@@ -1,0 +1,20 @@
+[project]
+name = "rudnik-alerts"
+version = "0.1.0"
+description = "A rudnik tick and verb: one phone message for each stop or planner question only the owner can settle."
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["rudnik"]
+
+[project.entry-points."rudnik.ticks"]
+alerts = "rudnik_alerts"
+
+[project.entry-points."rudnik.verbs"]
+alerts = "rudnik_alerts"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["rudnik_alerts"]

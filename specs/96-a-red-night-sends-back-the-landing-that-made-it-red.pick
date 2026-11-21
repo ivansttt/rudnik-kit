@@ -1,0 +1,4 @@
+records 59465b458132782818d12c2b2493973c3b6b786a
+tests/test_night.py  the spec names it
+tests/test_rehearse.py  its record names plugins/night/rudnik_night/__init__.py
+tests/test_rehearse_plea_judged.py  its record names plugins/night/rudnik_night/__init__.py

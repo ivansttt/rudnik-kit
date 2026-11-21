@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""usage: release.py --words FILE — publish HEAD as one clean commit on the release repository, tagged on it and origin."""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+PRIVACY = Path(__file__).resolve().parent / "privacy.py"
+WHO = {"NAME": "ivansttt", "EMAIL": "299481760+ivansttt@users.noreply.github.com"}
+OWNER = {f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in WHO.items()}
+GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
+READ_ROW = re.compile(r"(?m)^read-.*\n?")
+CLAIM_ROW = re.compile(r"(?m)^(\S+) \S+ building$")
+CHECK = '.check_runs[] | select(.name == "check") | .conclusion'
+
+
+def _run(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run as the no-reply owner, so a commit or a tag never carries a personal address."""
+    env = os.environ | OWNER
+    return subprocess.run(
+        args, cwd=cwd, env=env, capture_output=True, text=True, check=False
+    )
+
+
+def _out(cwd: Path, *args: str) -> str:
+    done = _run(cwd, *args)
+    if done.returncode != 0:
+        said = (done.stderr.strip().splitlines() or [""])[-1]
+        raise SystemExit(f"release: {' '.join(args[:3])} failed: {said}")
+    return done.stdout.strip()
+
+
+def _source(src: Path) -> tuple[str, str]:
+    """HEAD checked (origin's main, clean, its check run green); the tag and the release repository."""
+    head = _out(src, "git", "rev-parse", "HEAD")
+    if _out(src, "git", "ls-remote", "origin", "refs/heads/main")[:40] != head:
+        raise SystemExit(f"release: HEAD {head[:12]} is not origin's main")
+    if _out(src, "git", "status", "--porcelain", "--untracked-files=normal"):
+        raise SystemExit("release: the tree is dirty")
+    origin = _out(src, "git", "config", "--get", "remote.origin.url")
+    found = GITHUB.search(origin) or sys.exit("release: origin is not on GitHub")
+    api = f"repos/{found[1]}/{found[2]}/commits/{head}/check-runs"
+    if _out(src, "gh", "api", api, "--jq", CHECK).split()[:1] != ["success"]:
+        raise SystemExit("release: the check run `check` on HEAD did not succeed")
+    meta = tomllib.loads((src / "pyproject.toml").read_text(encoding="utf-8"))
+    return f"v{meta['project']['version']}", meta["project"]["urls"]["Repository"]
+
+
+def _privacy(clone: Path, words: str, *args: str) -> None:
+    done = _run(clone, sys.executable, str(PRIVACY), "--words", words, *args)
+    if done.returncode != 0:
+        hits = "; ".join(done.stdout.splitlines()) or done.stderr.strip()
+        raise SystemExit(f"release: privacy refuses the release: {hits}")
+
+
+def _stage(src: Path, clone: Path, url: str, words: str) -> str:
+    """The release repository cloned with HEAD's tree staged, ORDER.md's working rows settled; the tree id."""
+    _ = _out(src, "git", "clone", "-q", url, str(clone))
+    _ = _out(clone, "git", "rm", "-rq", "--ignore-unmatch", ".")
+    _ = _out(src, "git", "archive", "-o", str(clone.parent / "tree.tar"), "HEAD")
+    _ = _out(clone, "tar", "-xf", str(clone.parent / "tree.tar"))
+    order = clone / "specs" / "ORDER.md"
+    if order.is_file():
+        rows = READ_ROW.sub("", order.read_text(encoding="utf-8"))
+        _ = order.write_text(CLAIM_ROW.sub(r"\1 ready", rows), encoding="utf-8")
+    _ = _out(clone, "git", "add", "-A", "--force")
+    _privacy(clone, words)
+    return _out(clone, "git", "write-tree")
+
+
+def _commit(clone: Path, url: str, tree: str, tag: str, words: str) -> None:
+    last = _run(clone, "git", "rev-parse", "--verify", "origin/main").stdout.split()
+    parent = ["-p", *last] if last else []
+    commit = _out(clone, "git", "commit-tree", tree, *parent, "-m", f"rudnik {tag[1:]}")
+    _privacy(clone, words, "--commits", f"{commit}^!")
+    refs = (f"{commit}:refs/heads/main", f"{commit}:refs/tags/{tag}")
+    _ = _out(clone, "git", "push", url, "--atomic", *refs)
+
+
+def release(src: Path, words: str) -> str:
+    """Publish HEAD; a release whose push to origin failed only gets origin's tag."""
+    tag, url = _source(src)
+    with tempfile.TemporaryDirectory() as tmp:
+        clone = Path(tmp) / "release"
+        tree = _stage(src, clone, url, words)
+        held = _run(clone, "git", "rev-parse", f"refs/tags/{tag}^{{tree}}")
+        if held.returncode != 0:
+            _commit(clone, url, tree, tag, words)
+        elif held.stdout.strip() != tree:
+            raise SystemExit(f"release: {tag} on {url} holds another tree")
+        elif _out(src, "git", "ls-remote", "origin", f"refs/tags/{tag}"):
+            raise SystemExit(f"release: {tag} is already released")
+    _ = _out(src, "git", "tag", "-f", tag, "HEAD")
+    _ = _out(src, "git", "push", "origin", f"refs/tags/{tag}")
+    return f"released {tag} to {url} and origin"
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[0] != "--words" or not argv[1]:
+        print("usage: release.py --words FILE", file=sys.stderr)
+        return 2
+    src = Path(_out(Path.cwd(), "git", "rev-parse", "--show-toplevel"))
+    print(release(src, str(Path(argv[1]).resolve())))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

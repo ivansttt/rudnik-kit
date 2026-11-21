@@ -1,0 +1,26 @@
+records d64bd75b613ac56b20fd3d64d7035af058f8bda8
+tests/test_beat.py  the spec names it
+tests/test_doctor_misses.py  its record names tests/test_beat.py
+tests/test_hand.py  its record names tests/test_stops.py
+tests/test_ledger_contract.py  it failed last time
+tests/test_lock.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_lock_freeze.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_loop.py  the spec names it
+tests/test_loop_in_process.py  the spec names it
+tests/test_night.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_order.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_order_bytes.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_plan.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_plan_moved.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_plan_tick.py  the spec names it
+tests/test_plan_verb.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_privacy_specs.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_real_recipes.py  the spec names it
+tests/test_rehearse.py  its record names justfile
+tests/test_rehearse_plea_judged.py  its record names justfile
+tests/test_report.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_review.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_review_edges.py  its record names specs/153-the-loops-walks-wait-for-what-they-watch-and-check-runs-half-the-cores.md
+tests/test_stop_by_hand.py  the spec names it
+tests/test_stops.py  the spec names it
+tests/test_unfinished_stops.py  the spec names it

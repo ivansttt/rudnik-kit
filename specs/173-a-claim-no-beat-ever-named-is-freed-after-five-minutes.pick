@@ -1,0 +1,19 @@
+records dde73649a8544f7f206fe10822c95185a527d944
+tests/test_add.py  its record names rudnik/ticks/beat.py
+tests/test_alerts_stop.py  its record names rudnik/ticks/beat.py
+tests/test_beat.py  the spec names it
+tests/test_board.py  its record names rudnik/ticks/beat.py
+tests/test_doctor.py  its record names tests/test_beat.py
+tests/test_doctor_misses.py  its record names tests/test_beat.py
+tests/test_hand.py  its record names rudnik/ticks/beat.py
+tests/test_ledger_contract.py  its record names rudnik/ticks/beat.py
+tests/test_lock.py  its record names specs/173-a-claim-no-beat-ever-named-is-freed-after-five-minutes.md
+tests/test_lock_freeze.py  its record names specs/173-a-claim-no-beat-ever-named-is-freed-after-five-minutes.md
+tests/test_loop_in_process.py  its record names rudnik/ticks/beat.py
+tests/test_module_budget.py  the spec names it
+tests/test_plugins.py  its record names rudnik/ticks/beat.py
+tests/test_rehearse.py  it failed last time
+tests/test_rehearse_plea_judged.py  its record names docs/plugins.md.d/03-what-happened.md
+tests/test_report.py  its record names rudnik/ticks/beat.py
+tests/test_stops.py  its record names rudnik/ticks/beat.py
+tests/test_unfinished_stops.py  its record names rudnik/ticks/beat.py

@@ -1,0 +1,11 @@
+records 55a631c2726cc0136c748233a3c68987bdeb817b
+tests/test_build.py  its record names specs/82-81-review-left.md
+tests/test_demo.py  its record names specs/82-81-review-left.md
+tests/test_hand.py  its record names specs/82-81-review-left.md
+tests/test_loop.py  its record names specs/82-81-review-left.md
+tests/test_plan.py  its record names specs/82-81-review-left.md
+tests/test_privacy_commits.py  its record names README.md
+tests/test_readme.py  it failed last time
+tests/test_rehearse.py  the spec names it
+tests/test_rehearse_plea_judged.py  its record names README.md
+tests/test_review.py  its record names specs/82-81-review-left.md

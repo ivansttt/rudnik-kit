@@ -1,0 +1,91 @@
+# One table a vendor: how the kit finds its seat, runs it, and reads its words. A vendor's fix is one line here.
+# `command[0]` is the binary; `{model}` is one of `models`, `{id}` a session id, `{key}` the login's key.
+# login.kind: `token` (a variable, from the environment or keys.env), `file` (a JSON file holding every
+# dotted key in `holds`, none empty) or `key` (an API key; the seat is listed only when the key is here).
+# `install` installs the CLI at `{version}` on a Debian base (spec 013); `hosts` are the API and login hosts it calls.
+# `models` is the most exact id the vendor publishes; `pinned = false` marks a vendor that publishes none.
+
+[claude]
+family = "anthropic"
+writes = true
+metered = false
+command = ["claude", "-p", "--dangerously-skip-permissions", "--model", "{model}"]
+install = "npm install -g @anthropic-ai/claude-code@{version}"
+hosts = ["api.anthropic.com"]
+models = { build = "claude-opus-5-5", review = "claude-opus-5-5", plan = "claude-opus-5-5" }
+session = { start = ["--session-id", "{id}"], resume = ["--resume", "{id}"] }
+throttle = '(?i)rate.?limit|\b429\b|\b529\b|overloaded'
+quota = '(?i)usage limit|limit reached|credit balance is too low|session limit|weekly limit|hit your (usage |session |weekly )?limit'
+logged_out = '(?i)invalid api key|please run /login|oauth token (has )?expired|token has been revoked|authentication_error|not logged in|please log ?in'
+refused = '(?i)usage polic|refused to|unable to respond to this request|unknown model|invalid model|model .{0,40}not found'
+
+[claude.login]
+kind = "token"
+name = "CLAUDE_CODE_OAUTH_TOKEN"
+make = "claude setup-token"
+refused = "~/.claude/.credentials.json"
+refused_as = "an interactive login"
+
+[codex]
+family = "openai"
+writes = true
+metered = false
+command = ["codex", "exec", "--sandbox", "danger-full-access", "--skip-git-repo-check", "--model", "{model}"]
+install = "npm install -g @openai/codex@{version}"
+hosts = ["chatgpt.com", "auth.openai.com", "api.openai.com"]
+command_read_only = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--model", "{model}"]
+models = { build = "gpt-6.1-sol", review = "gpt-6.1-sol", plan = "gpt-6.1-sol" }
+effort = ["-c", "model_reasoning_effort={effort}"]
+# Codex makes its own session id and prints it on stderr: `id`'s first group reads it.
+session = { start = [], resume = ["resume", "{id}"], id = '(?m)^session id: (\S+)' }
+throttle = '(?i)rate.?limit|\b429\b|too many requests'
+quota = '(?i)usage limit|insufficient_quota|quota exceeded'
+logged_out = '(?i)not logged in|token (has )?expired|refresh token|\b401\b|unauthorized|log ?in again'
+refused = '(?i)content policy|invalid_prompt|refused to'
+
+[codex.login]
+kind = "file"
+path = "~/.codex/auth.json"
+holds = ["tokens.access_token", "tokens.refresh_token"]
+make = "codex login"
+refused_as = "an API-key login, or a sign-in with no refresh token,"
+
+[kimi]
+family = "moonshot"
+writes = true
+metered = false
+command = ["claude", "-p", "--dangerously-skip-permissions", "--model", "{model}"]
+env = { ANTHROPIC_BASE_URL = "https://api.moonshot.ai/anthropic", ANTHROPIC_AUTH_TOKEN = "{key}" }
+hosts = ["api.moonshot.ai"]
+models = { build = "kimi-k2-0905-preview", review = "kimi-k2-0905-preview", plan = "kimi-k2-0905-preview" }
+session = { start = ["--session-id", "{id}"], resume = ["--resume", "{id}"] }
+throttle = '(?i)rate.?limit|\b429\b|overloaded|engine is currently overloaded'
+quota = '(?i)insufficient balance|exceeded_current_quota|quota'
+logged_out = '(?i)invalid authentication|invalid api key|incorrect api key|\b401\b'
+refused = '(?i)content_filter|high risk|refused to'
+
+[kimi.login]
+kind = "key"
+name = "KIMI_API_KEY"
+make = "an API key from platform.moonshot.ai"
+
+[deepseek]
+family = "deepseek"
+writes = true
+metered = true
+command = ["claude", "-p", "--dangerously-skip-permissions", "--model", "{model}"]
+env = { ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic", ANTHROPIC_AUTH_TOKEN = "{key}" }
+hosts = ["api.deepseek.com"]
+# DeepSeek publishes no fixed id: it moves these two names to new models, so the seat is unpinned.
+pinned = false
+models = { build = "deepseek-chat", review = "deepseek-reasoner", plan = "deepseek-chat" }
+session = { start = ["--session-id", "{id}"], resume = ["--resume", "{id}"] }
+throttle = '(?i)rate.?limit|\b429\b|server is busy|overloaded'
+quota = '(?i)insufficient balance|\b402\b'
+logged_out = '(?i)authentication fails|invalid api key|\b401\b'
+refused = '(?i)content risk|content_filter|refused to'
+
+[deepseek.login]
+kind = "key"
+name = "DEEPSEEK_API_KEY"
+make = "an API key from platform.deepseek.com"

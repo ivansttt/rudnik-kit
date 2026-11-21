@@ -1,0 +1,6 @@
+records a8d1c0aca7f566d5f048c9ef4de1dc23044886a1
+tests/test_order.py  its record names specs/034-the-planner-names-its-specs-by-id-and-code-checks-the-references.md
+tests/test_order_bytes.py  its record names specs/034-the-planner-names-its-specs-by-id-and-code-checks-the-references.md
+tests/test_plan_check.py  the spec names it
+tests/test_plan_faults.py  a changed test file
+tests/test_spec_headings.py  its record names rudnik/spec.py

@@ -1,0 +1,9 @@
+records 3cafb5a3b772faebcf3a94f28b4cfcfb32486297
+tests/test_cli.py  its record names rudnik/conf.py
+tests/test_detect.py  the spec names it
+tests/test_feature_edges.py  its record names rudnik/conf.py
+tests/test_machine_verb.py  its record names tests/test_machine_verb.py
+tests/test_quota.py  its record names rudnik/conf.py
+tests/test_seats.py  its record names rudnik/conf.py
+tests/test_seats_keys_mode.py  its record names rudnik/conf.py
+tests/test_seats_table.py  its record names rudnik/conf.py

@@ -1,0 +1,89 @@
+"""A spec is read one way: `rudnik.spec` gives a spec's files, waits, size, boxes and tests from its text."""
+
+import importlib
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+SPEC = """# A reader under test
+
+## Size: ~40 lines
+
+## What
+A spec to read. `test_not_a_box` is quoted here, outside `## Acceptance`.
+
+## Files and more
+- not/this.py
+- `nor/this.py`
+
+## Acceptance
+- [x] `test_already_landed` was ticked long ago.
+- [ ] `test_the_open_machine_box` reads the first line,
+  then the second line
+  and the third line.
+- [ ] **you:** the words read well to the owner.
+
+## Files
+- rudnik/reader.py
+- `tests/test_reader.py` -- the reader's walk
+- docs/reader.md
+
+## Depends on
+- 001-a-package-that-installs-and-names-its-verbs
+- `009-a-spec-before-this-one`
+"""
+
+NONE = """# A spec with nothing to touch
+
+## Size: small
+
+## Files
+-
+
+## Depends on
+-
+"""
+
+
+def _joined(lines: str | list[str]) -> str:
+    return lines if isinstance(lines, str) else "\n".join(lines)
+
+
+def test_a_spec_gives_its_files_its_waits_its_size_and_its_boxes() -> None:
+    spec = importlib.import_module("rudnik.spec")
+
+    assert spec.files(SPEC) == [
+        "rudnik/reader.py",
+        "tests/test_reader.py",
+        "docs/reader.md",
+    ]
+    assert spec.files(NONE) == []
+
+    assert spec.depends(SPEC) == [
+        "001-a-package-that-installs-and-names-its-verbs",
+        "009-a-spec-before-this-one",
+    ]
+    assert spec.depends(NONE) == []
+
+    assert spec.size(SPEC) == 40
+    assert spec.size(NONE) is None
+
+    boxes = spec.boxes(SPEC)
+    assert [(ticked, yours) for ticked, yours, _ in boxes] == [
+        (True, False),
+        (False, False),
+        (False, True),
+    ]
+    open_box = " ".join(boxes[1][2].split())
+    assert "reads the first line, then the second line and the third line." in open_box
+    assert "the words read well to the owner." in boxes[2][2]
+
+    assert spec.tests(SPEC) == ["test_the_open_machine_box"]
+
+    files = _joined(spec.section(SPEC, "Files"))
+    assert "rudnik/reader.py" in files
+    assert "this.py" not in files
+    assert "not/this.py" in _joined(spec.section(SPEC, "Files and more"))

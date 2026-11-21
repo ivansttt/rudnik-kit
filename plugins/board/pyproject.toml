@@ -1,0 +1,22 @@
+[project]
+name = "rudnik-board"
+version = "0.1.0"
+description = "Rudnik's board: each box keeps a card on the project's remote, and `rudnik board` shows the plan, every box and every seat."
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["rudnik"]
+
+[project.entry-points."rudnik.ticks"]
+board = "rudnik_board"
+
+[project.entry-points."rudnik.verbs"]
+board = "rudnik_board"
+show = "rudnik_board.show"
+logs = "rudnik_board.logs"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["rudnik_board"]

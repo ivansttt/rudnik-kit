@@ -1,0 +1,13 @@
+records 7b688b16747177456435d4d47d410bd70e1e9daa
+tests/test_call_edges.py  its record names rudnik/call.py
+tests/test_cli.py  its record names rudnik/appserver.py
+tests/test_creds.py  its record names rudnik/appserver.py
+tests/test_creds_edges.py  its record names rudnik/call.py
+tests/test_gate.py  its record names specs/015-a-login-that-ends-is-renewed-or-named.md
+tests/test_login_edges.py  its record names rudnik/appserver.py
+tests/test_order.py  its record names specs/015-a-login-that-ends-is-renewed-or-named.md
+tests/test_order_bytes.py  its record names specs/015-a-login-that-ends-is-renewed-or-named.md
+tests/test_review.py  its record names rudnik/call.py
+tests/test_review_edges.py  its record names rudnik/creds.py
+tests/test_sandbox.py  its record names rudnik/call.py
+tests/test_tree.py  its record names specs/015-a-login-that-ends-is-renewed-or-named.md

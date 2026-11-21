@@ -1,0 +1,11 @@
+records 1c7bf54c4aac220d5f410e205ca66cf2013113e2
+tests/test_cli.py  its record names rudnik/verbs/plan.py
+tests/test_doctor_misses.py  its record names tests/test_module_budget.py
+tests/test_lock.py  its record names specs/167-rudnik-push-numbers-checks-and-lands-specs-written-by-hand.md
+tests/test_lock_freeze.py  its record names specs/167-rudnik-push-numbers-checks-and-lands-specs-written-by-hand.md
+tests/test_module_budget.py  the spec names it
+tests/test_plan_verb.py  the spec names it
+tests/test_plugins.py  its record names rudnik/verbs/plan.py
+tests/test_readme.py  its record names rudnik/verbs/plan.py
+tests/test_rehearse.py  its record names rudnik/plan.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/plan.py

@@ -1,0 +1,26 @@
+records 872b3caf5ded6b3cd4994cf8872d55991dc2b6ce
+tests/test_add.py  its record names tests/test_status.py
+tests/test_add_edges.py  its record names rudnik/conf.py
+tests/test_build.py  its record names rudnik/conf.py
+tests/test_cli.py  its record names rudnik/verbs/seats.py
+tests/test_demo.py  its record names rudnik/conf.py
+tests/test_doctor.py  its record names rudnik/quota.py
+tests/test_doctor_misses.py  its record names tests/test_status.py
+tests/test_gate.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_land.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_land_edges.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_loop.py  its record names rudnik/conf.py
+tests/test_loop_in_process.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_machine_verb.py  its record names rudnik/conf.py
+tests/test_order.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_order_bytes.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_plan.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_plan_moved.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_plan_verb.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_review.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_review_edges.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_service.py  its record names tests/test_status.py
+tests/test_status.py  the spec names it
+tests/test_steps.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_stops.py  its record names specs/028-status-shows-every-spec-and-every-seat.md
+tests/test_tree.py  its record names specs/028-status-shows-every-spec-and-every-seat.md

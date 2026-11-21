@@ -1,0 +1,6 @@
+records 1fe1fa68309c04808f0da49761ac56db9f8b7d68
+tests/test_order.py  its record names specs/006-seats-are-found-not-listed.md
+tests/test_order_bytes.py  its record names specs/006-seats-are-found-not-listed.md
+tests/test_seats.py  the spec names it
+tests/test_seats_keys_mode.py  its record names rudnik/seats.py
+tests/test_seats_table.py  its record names rudnik/seats.py

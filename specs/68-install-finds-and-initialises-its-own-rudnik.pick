@@ -1,0 +1,3 @@
+records 70518b57af32436f4906a55ff81e1c1ebf0872c3
+tests/test_cli.py  its record names pyproject.toml
+tests/test_report.py  its record names pyproject.toml

@@ -1,0 +1,14 @@
+records 41e5a3f208135a2f568751cc5462a3914c1e7886
+tests/test_add.py  its record names tests/module_ceilings.toml
+tests/test_alerts_stop.py  its record names rudnik/sandbox.py
+tests/test_beat.py  its record names rudnik/sandbox.py
+tests/test_demo.py  its record names tests/module_ceilings.toml
+tests/test_doctor.py  its record names tests/module_ceilings.toml
+tests/test_doctor_misses.py  its record names tests/module_ceilings.toml
+tests/test_land_edges.py  its record names rudnik/sandbox.py
+tests/test_lock.py  its record names tests/module_ceilings.toml
+tests/test_lock_freeze.py  its record names tests/module_ceilings.toml
+tests/test_module_budget.py  its record names rudnik/sandbox.py
+tests/test_rehearse.py  its record names rudnik/sandbox.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/sandbox.py
+tests/test_workers_spread.py  its record names tests/module_ceilings.toml

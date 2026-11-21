@@ -1,0 +1,6 @@
+records fd06f546a21986a39a79b78384f2d739a3d821e9
+tests/test_demo.py  its record names tests/test_plan.py
+tests/test_land.py  its record names rudnik/plan.py
+tests/test_plan.py  the spec names it
+tests/test_plan_moved.py  its record names rudnik/plan.py
+tests/test_plan_verb.py  its record names rudnik/plan.py

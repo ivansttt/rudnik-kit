@@ -1,0 +1,13 @@
+records 3de709e28915eddc462bb4ae6a41735f407a2c53
+tests/test_build.py  its record names rudnik/project.py
+tests/test_build_size.py  its record names rudnik/project.py
+tests/test_demo.py  its record names specs/024-the-gate-and-the-review-run-side-by-side-and-one-parent-saves.md
+tests/test_gate.py  its record names rudnik/project.py
+tests/test_order.py  its record names specs/024-the-gate-and-the-review-run-side-by-side-and-one-parent-saves.md
+tests/test_order_bytes.py  its record names specs/024-the-gate-and-the-review-run-side-by-side-and-one-parent-saves.md
+tests/test_plan_check.py  its record names rudnik/project.py
+tests/test_review.py  its record names specs/024-the-gate-and-the-review-run-side-by-side-and-one-parent-saves.md
+tests/test_review_edges.py  its record names specs/024-the-gate-and-the-review-run-side-by-side-and-one-parent-saves.md
+tests/test_steps.py  the spec names it
+tests/test_steps_head.py  its record names rudnik/project.py
+tests/test_tree.py  its record names specs/024-the-gate-and-the-review-run-side-by-side-and-one-parent-saves.md

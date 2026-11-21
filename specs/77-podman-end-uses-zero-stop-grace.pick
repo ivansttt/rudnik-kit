@@ -1,0 +1,10 @@
+records 66c33210cf1e51805557e97811c8432b2e7d9664
+tests/real/test_real.py  its record names rudnik/sandbox.py
+tests/test_build.py  its record names rudnik/sandbox.py
+tests/test_demo.py  its record names rudnik/sandbox.py
+tests/test_hand.py  its record names rudnik/sandbox.py
+tests/test_loop.py  its record names rudnik/sandbox.py
+tests/test_real_recipes.py  the spec names it
+tests/test_rehearse.py  its record names justfile
+tests/test_rehearse_plea_judged.py  its record names justfile
+tests/test_sandbox_edges.py  the spec names it

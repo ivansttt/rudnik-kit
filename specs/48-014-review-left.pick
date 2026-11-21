@@ -1,0 +1,8 @@
+records 8620f0239ef15587edaa913927e69404695ae51b
+tests/test_call.py  the spec names it
+tests/test_creds.py  the spec names it
+tests/test_creds_edges.py  its record names rudnik/creds.py
+tests/test_order.py  its record names specs/48-014-review-left.md
+tests/test_order_bytes.py  its record names specs/48-014-review-left.md
+tests/test_sandbox.py  the spec names it
+tests/test_tree.py  it failed last time

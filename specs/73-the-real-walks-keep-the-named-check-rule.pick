@@ -1,0 +1,11 @@
+records 536c273eb92ede11422f04d70b04a880fe21ec0e
+tests/real/test_real.py  the spec names it
+tests/test_build.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md
+tests/test_demo.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md
+tests/test_hand.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md
+tests/test_loop.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md
+tests/test_plan.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md
+tests/test_real_recipes.py  the spec names it
+tests/test_rehearse.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md
+tests/test_rehearse_plea_judged.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md
+tests/test_review.py  its record names specs/73-the-real-walks-keep-the-named-check-rule.md

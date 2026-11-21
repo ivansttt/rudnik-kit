@@ -1,0 +1,8 @@
+records 38a0631bb594f405724fa9b8497a7ca905f7439c
+tests/test_add.py  its record names tests/test_egress.py
+tests/test_doctor.py  its record names tests/test_egress.py
+tests/test_doctor_misses.py  its record names tests/test_egress.py
+tests/test_egress.py  the spec names it
+tests/test_lock.py  its record names specs/208-egress-proxy-passes-only-listed-hosts.md
+tests/test_lock_freeze.py  its record names specs/208-egress-proxy-passes-only-listed-hosts.md
+tests/test_module_budget.py  the spec names it

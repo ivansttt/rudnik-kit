@@ -1,0 +1,5 @@
+records 946babf58d294e12170748e0407661246f89eb2d
+tests/test_order.py  its record names specs/010-an-outage-moves-a-call-and-a-bad-answer-never-does.md
+tests/test_order_bytes.py  its record names specs/010-an-outage-moves-a-call-and-a-bad-answer-never-does.md
+tests/test_role.py  the spec names it
+tests/test_role_answers.py  its record names rudnik/role.py

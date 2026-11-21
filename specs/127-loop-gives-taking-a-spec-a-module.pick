@@ -1,0 +1,15 @@
+records 613bdeab800759c755d60a21a23e7cf319e1e4cf
+tests/test_add.py  its record names tests/module_ceilings.toml
+tests/test_alerts_stop.py  its record names rudnik/loop.py
+tests/test_beat.py  its record names rudnik/loop.py
+tests/test_creds.py  its record names rudnik/loop.py
+tests/test_demo.py  its record names tests/module_ceilings.toml
+tests/test_doctor.py  its record names tests/module_ceilings.toml
+tests/test_doctor_misses.py  its record names tests/module_ceilings.toml
+tests/test_hand.py  its record names rudnik/loop.py
+tests/test_lock.py  its record names tests/module_ceilings.toml
+tests/test_lock_freeze.py  its record names tests/module_ceilings.toml
+tests/test_module_budget.py  its record names rudnik/loop.py
+tests/test_rehearse.py  its record names docs/plugins.md.d/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_rehearse_plea_judged.py  its record names docs/plugins.md.d/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_workers_spread.py  its record names tests/module_ceilings.toml

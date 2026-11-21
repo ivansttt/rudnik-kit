@@ -1,0 +1,2 @@
+[project.entry-points."rudnik.runners"]
+workers = "rudnik_workers.spread"

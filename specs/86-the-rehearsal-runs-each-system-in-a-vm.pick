@@ -1,0 +1,7 @@
+records 2e5623569eecfbd38f14df9c4340e3889454cbc8
+tests/test_add.py  its record names tests/test_rehearse.py
+tests/test_demo.py  its record names tests/test_rehearse.py
+tests/test_doctor.py  its record names tests/test_rehearse.py
+tests/test_doctor_misses.py  its record names tests/test_rehearse.py
+tests/test_rehearse.py  the spec names it
+tests/test_rehearse_plea_judged.py  the spec names it

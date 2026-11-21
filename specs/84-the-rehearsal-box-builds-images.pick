@@ -1,0 +1,21 @@
+records f2a3eac95ded3eda56b9dadd3285afe9ff4cabb8
+tests/test_add.py  its record names tests/test_rehearse.py
+tests/test_beat.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_build.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_demo.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_doctor.py  its record names tests/test_rehearse.py
+tests/test_doctor_misses.py  its record names tests/test_rehearse.py
+tests/test_gate.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_hand.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_land.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_land_edges.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_ledger_contract.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_loop.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_loop_in_process.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_order.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_order_bytes.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_plan.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_plan_moved.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_plan_tick.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_plan_verb.py  its record names specs/84-the-rehearsal-box-builds-images.md
+tests/test_rehearse.py  the spec names it

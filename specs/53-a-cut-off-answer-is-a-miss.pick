@@ -1,0 +1,19 @@
+records 71faff00d12ea1ee77723b6f0e290819c6db455d
+tests/test_build.py  its record names rudnik/role.py
+tests/test_demo.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_doctor.py  its record names tests/test_role.py
+tests/test_doctor_misses.py  its record names rudnik/role.py
+tests/test_gate.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_land.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_land_edges.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_order.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_order_bytes.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_plan.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_plan_moved.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_plan_verb.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_review.py  its record names rudnik/role.py
+tests/test_review_edges.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_role.py  the spec names it
+tests/test_role_cut_off.py  its record names tests/test_role_cut_off.py
+tests/test_steps.py  its record names specs/53-a-cut-off-answer-is-a-miss.md
+tests/test_tree.py  its record names rudnik/role.py

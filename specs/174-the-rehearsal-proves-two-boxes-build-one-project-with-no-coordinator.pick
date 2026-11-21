@@ -1,0 +1,8 @@
+records bbe1253a3de9ff430e2768b3bc15403cc62654c1
+tests/test_doctor.py  its record names tests/test_module_budget.py
+tests/test_doctor_misses.py  its record names tests/test_module_budget.py
+tests/test_lock.py  its record names tests/test_module_budget.py
+tests/test_lock_freeze.py  its record names tests/test_module_budget.py
+tests/test_module_budget.py  the spec names it
+tests/test_rehearse.py  the spec names it
+tests/test_rehearse_plea_judged.py  its record names tests/test_module_budget.py

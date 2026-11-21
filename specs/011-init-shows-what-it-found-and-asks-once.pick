@@ -1,0 +1,5 @@
+records 05dd92dbe79f657cf20ed82698139cfa30a0bc2f
+tests/test_init.py  the spec names it
+tests/test_init_config.py  a changed test file
+tests/test_order.py  its record names specs/011-init-shows-what-it-found-and-asks-once.md
+tests/test_order_bytes.py  its record names specs/011-init-shows-what-it-found-and-asks-once.md

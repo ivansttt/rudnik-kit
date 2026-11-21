@@ -1,0 +1,24 @@
+records 4dd01829fdae1fd6b1606d5e10597ae06d37f3d6
+tests/test_build.py  the spec names it
+tests/test_call_edges.py  it failed last time
+tests/test_creds_edges.py  its record names rudnik/call.py
+tests/test_demo.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_demo_edges.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_doctor.py  its record names rudnik/call.py
+tests/test_doctor_misses.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_gate.py  its record names rudnik/build.py
+tests/test_image.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_land.py  its record names specs/54-a-codex-session-goes-on-where-it-was.md
+tests/test_land_edges.py  its record names specs/54-a-codex-session-goes-on-where-it-was.md
+tests/test_order.py  its record names specs/54-a-codex-session-goes-on-where-it-was.md
+tests/test_order_bytes.py  its record names specs/54-a-codex-session-goes-on-where-it-was.md
+tests/test_plan.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_plan_moved.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_plan_verb.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_review.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_review_edges.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_role.py  the spec names it
+tests/test_role_cut_off.py  its record names rudnik/call.py
+tests/test_sandbox.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_steps.py  its record names rudnik/build.py
+tests/test_tree.py  its record names specs/54-a-codex-session-goes-on-where-it-was.md

@@ -1,0 +1,16 @@
+# A gate part is posted, its answer read and its refs cleaned
+
+## What
+Split from 105-the-gate-spreads-its-units-over-idle-boxes, stopped the project session decides: 3 builds without a landing -- split the spec or change it. Its work so far is the tag archive/105-the-gate-spreads-its-units-over-idle-boxes on GitHub: reuse what holds.
+
+The near-side ref layer of spreading a gate, in a new module plugins/workers/rudnik_workers/parts.py. Spec 105 asked for this; it was split after three builds without a landing. Do not edit rudnik_workers/__init__.py: you may import its helpers. Do not read `ls-tree -z` or any NUL-delimited output through its `_git`, because that strips whitespace. parts.py gives three functions. `clear(project, claim)` deletes every refs/rudnik/part|taken|done/<claim>-* ref on the remote, part refs first. `post(project, claim, merge, base, units_by_part)` pushes spec 104's part refs `<claim>-<n>` for n = 1.. and returns {x: part oid}. Each part commit must be unique to its run: its JSON carries a fresh `run` nonce (uuid4) besides `asker`, `units`, `base` and `at`, so posting the same merge twice gives different oids. `answers(project, posted)` fetches taken and done refs. For each x it returns whether it was taken and the done line. A done counts only when its `part` equals the posted oid and its `line` is a gate line by spec 103's rule: first word exactly green, red or cannot, and a green line is the word alone. Every other done is no answer.
+
+The race with a worker publishing is accepted, not closed. `clear` is not atomic: a worker child (spec 104's `part`) that checked its part ref just before `clear` deleted it can still push its done just after. Deleting part refs first narrows this: a child that has not yet made its check sees its part gone and pushes nothing. A late done that still lands names a part oid no later post can have, because every post carries a fresh `run` nonce, so `answers` never counts it. The next `clear` of the claim removes it, and spec 118 runs any part with no counted done itself. Do not add a lock, a wait or a retry loop to `clear` to close this, and do not edit __init__.py to close it. `clear` makes one pass: list the claim's refs, then delete part, then taken, then done.
+
+## Acceptance
+- [x] Test first: `tests/test_workers_parts.py::test_a_posted_part_is_answered_once_and_leaves_no_refs`, installed with `kit.plugin("workers", ...)` and using two homes on the test kit's remote. Before the post, a stale `done` ref of the claim is on the remote, as are a `part` and `taken` from an earlier post of the same merge. `clear` removes all three. Posting the same merge again gives a part oid different from the earlier one, and the stale done naming the old oid is not counted by `answers`. A second home, idle, ticks; its child answers green, and `answers` reports that part taken with line `green`. A done with line `maybe`, and a done naming another oid, each come back as no answer. The test waits until the child has exited and its done is on the remote before the final `clear`. After that `clear`, no part, taken or done ref of the claim is on the remote. The test does not stage the clear-versus-publish race. On the code as it is the test fails.
+- [x] `just check` is green.
+
+## Files
+- plugins/workers/rudnik_workers/parts.py
+- tests/test_workers_parts.py

@@ -1,0 +1,25 @@
+records 1446b05f8184b9778ae0742b6684f2867a903071
+tests/test_build.py  its record names rudnik/sandbox.py
+tests/test_call_edges.py  its record names rudnik/sandbox.py
+tests/test_cli.py  its record names rudnik/image.py
+tests/test_creds_edges.py  its record names rudnik/sandbox.py
+tests/test_demo.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_gate.py  the spec names it
+tests/test_image.py  the spec names it
+tests/test_land.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_land_edges.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_order.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_order_bytes.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_plan.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_plan_moved.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_plan_verb.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_review.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_review_edges.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_sandbox.py  the spec names it
+tests/test_sandbox_edges.py  the spec names it
+tests/test_sandbox_sweep.py  the spec names it
+tests/test_sandbox_sweep_empty.py  its record names rudnik/sandbox.py
+tests/test_steps.py  its record names specs/55-each-project-has-its-own-image.md
+tests/test_tree.py  the spec names it
+tests/test_tree_give.py  its record names tests/test_tree.py
+tests/test_tree_take_refusals.py  its record names tests/test_tree.py

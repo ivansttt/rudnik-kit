@@ -1,0 +1,10 @@
+records 48adbac34c662ecf15e796799b39e6ef3e840c81
+tests/test_call.py  the spec names it
+tests/test_call_edges.py  its record names rudnik/call.py
+tests/test_cli.py  its record names pyproject.toml
+tests/test_order.py  its record names specs/007-a-model-call-ends-in-one-of-seven-states.md
+tests/test_order_bytes.py  its record names specs/007-a-model-call-ends-in-one-of-seven-states.md
+tests/test_route_cases.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_route_why.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_seats.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_seats_table.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml

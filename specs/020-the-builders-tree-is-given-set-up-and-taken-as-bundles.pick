@@ -1,0 +1,6 @@
+records b0be881338a5d2d2b9689afa110a4a7cc492001c
+tests/test_cli.py  its record names pyproject.toml
+tests/test_order.py  its record names specs/020-the-builders-tree-is-given-set-up-and-taken-as-bundles.md
+tests/test_order_bytes.py  its record names specs/020-the-builders-tree-is-given-set-up-and-taken-as-bundles.md
+tests/test_tree.py  the spec names it
+tests/test_tree_take_refusals.py  a changed test file

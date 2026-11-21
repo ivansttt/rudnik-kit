@@ -1,0 +1,31 @@
+# The seats each role tries, best first. A `[roles]` table in your configuration replaces a list whole.
+# One plain reason a line.
+
+build = [
+    "claude",   # writes the steadiest code on the kit's specs
+    "codex",    # a close second, and a family Claude can review
+    "kimi",     # a capable builder through the Anthropic-compatible endpoint
+    "deepseek", # last: billed by use, and better kept for review
+]
+
+review = [
+    "codex",    # reads a diff most sharply, and is rarely the builder
+    "kimi",     # a third family, flat-priced
+    "deepseek", # a review costs cents where it is billed by use
+    "claude",   # last: it builds most branches, so it can review the fewest
+]
+
+plan = [
+    "claude",   # holds a whole design in view best
+    "codex",    # plans well, and is often free when Claude builds
+    "kimi",     # a fair plan at a flat price
+    "deepseek", # last: billed by use
+]
+
+# The account to add when the box has one family: the cheapest way to add a family, first.
+second = [
+    "deepseek", # an API key and cents a review
+    "kimi",     # an API key, flat-priced
+    "codex",    # a subscription login
+    "claude",   # a subscription login
+]

@@ -1,0 +1,18 @@
+[project]
+name = "rudnik-analysers"
+version = "0.1.0"
+description = "A rudnik judge: static analysers read the branch before the review, and only a finding the branch added blocks."
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["rudnik"]
+
+[project.entry-points."rudnik.judges"]
+analysers = "rudnik_analysers"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+# Hatchling ships every file under the package, tools.toml with it.
+[tool.hatch.build.targets.wheel]
+packages = ["rudnik_analysers"]

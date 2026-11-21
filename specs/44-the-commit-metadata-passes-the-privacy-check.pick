@@ -1,0 +1,6 @@
+records 7b533a48bef99caf23f1306d0c4eda3e4f82087e
+tests/test_order.py  its record names specs/44-the-commit-metadata-passes-the-privacy-check.md
+tests/test_order_bytes.py  its record names specs/44-the-commit-metadata-passes-the-privacy-check.md
+tests/test_privacy.py  its record names tools/privacy.py
+tests/test_privacy_commits.py  the spec names it
+tests/test_privacy_commits_config.py  a changed test file

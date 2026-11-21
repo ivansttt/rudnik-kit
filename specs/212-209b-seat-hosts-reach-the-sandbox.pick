@@ -1,0 +1,10 @@
+records 5a48db3283f232057d72dbcdefc320c39a5fc814
+tests/test_add.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_alerts_stop.py  its record names rudnik/creds.py
+tests/test_creds.py  the spec names it
+tests/test_doctor.py  the spec names it
+tests/test_doctor_misses.py  its record names rudnik/vendors.toml.d/006-seats-are-found-not-listed.toml
+tests/test_lock_freeze.py  its record names specs/212-209b-seat-hosts-reach-the-sandbox.md
+tests/test_module_budget.py  its record names rudnik/creds.py
+tests/test_plugins_skipped.py  its record names rudnik/creds.py
+tests/test_sandbox.py  its record names rudnik/reach.py

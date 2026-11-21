@@ -1,0 +1,6 @@
+records a20461ecdc24f2527732606aa61658fb3d15495c
+tests/test_alerts_stop.py  its record names rudnik/creds.py
+tests/test_board.py  its record names rudnik/creds.py
+tests/test_module_budget.py  the spec names it
+tests/test_rehearse.py  its record names rudnik/creds.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/creds.py

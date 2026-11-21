@@ -1,0 +1,16 @@
+records 7f93729e98c3a598417d97ada6773ea1268cbd97
+tests/test_add.py  its record names tests/test_board.py
+tests/test_board.py  the spec names it
+tests/test_demo.py  its record names tests/test_board.py
+tests/test_doctor.py  its record names tests/test_board.py
+tests/test_doctor_misses.py  its record names tests/test_board.py
+tests/test_lock.py  its record names tests/test_board.py
+tests/test_lock_freeze.py  its record names tests/test_board.py
+tests/test_module_budget.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_plugins.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_rehearse.py  its record names plugins/board/pyproject.toml
+tests/test_rehearse_plea_judged.py  its record names plugins/board/pyproject.toml
+tests/test_service.py  its record names tests/test_board.py
+tests/test_update_release.py  its record names plugins/board/pyproject.toml
+tests/test_update_switch.py  its record names plugins/board/pyproject.toml
+tests/test_workers_spread.py  its record names tests/test_board.py

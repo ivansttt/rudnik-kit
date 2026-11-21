@@ -1,0 +1,62 @@
+# The analysers the judge runs, one table each; config.toml's [analysers.<tool>] tables lay over these.
+# command: the words run, `{files}` standing for the files; files: the globs a file must match; reader: the function in
+# rudnik_analysers that reads the output; blocks: the rule codes whose new finding sends the branch back (`*`: every rule).
+# exits (default [0]): statuses whose output is read; any other exit, or a signal, is a crash and gives a note.
+# whole (default false): read each revision's matching files, retaining findings only on changed files.
+
+# --no-cache: the judge must not write the tree, and ruff writes .ruff_cache by default.
+[ruff]
+command = ["ruff", "check", "--output-format", "json", "--no-fix", "--no-cache", "--exit-zero", "{files}"]
+files = ["*.py", "*.pyi"]
+reader = "ruff_json"
+blocks = ["F401", "F811", "F821", "F841"]  # unused import, redefined, undefined name, unused variable
+exits = [0, 1]  # ruff exits 1 on findings without --exit-zero, 2 on an error
+
+[shellcheck]
+command = ["shellcheck", "--format=json1", "{files}"]
+files = ["*.sh", "*.bash"]
+reader = "shellcheck_json1"
+exits = [0, 1]
+blocks = []
+
+[basedpyright]
+command = ["basedpyright", "--outputjson", "{files}"]
+files = ["*.py", "*.pyi"]
+reader = "basedpyright_json"
+exits = [0, 1]
+whole = true
+blocks = ["reportUndefinedVariable", "reportPossiblyUnboundVariable"]
+
+# PMD and CPD read the Java files they are given and run no build; Error Prone, Infer and SpotBugs run the project's build,
+# which executes the branch's code, so they stay in the project's own check. PMD 7 takes its files after `-d`.
+[pmd]
+command = ["pmd", "check", "--no-progress", "--no-fail-on-violation", "--format", "sarif", "--rulesets", "rulesets/java/quickstart.xml", "-d", "{files}"]
+files = ["*.java"]
+reader = "sarif"
+exits = [0]
+blocks = ["UnusedLocalVariable", "UnusedPrivateField", "UnusedPrivateMethod"]  # the Java names of F841 and F401
+
+# whole: a copy is found only among the files read, so cpd reads every Java file, as basedpyright does.
+[cpd]
+command = ["pmd", "cpd", "--no-fail-on-violation", "--language", "java", "--minimum-tokens", "100", "--format", "xml", "-d", "{files}"]
+files = ["*.java"]
+reader = "cpd_xml"
+exits = [0]
+whole = true
+blocks = []
+
+# semgrep reads the files it is given, one registry config a language; it blocks nothing until a measured precision pass says
+# a rule may. Roslyn's analysers and InspectCode run restore and the build, which executes the branch, so they stay out.
+[semgrep-csharp]
+command = ["semgrep", "scan", "--sarif", "--metrics=off", "--disable-version-check", "--config", "p/csharp", "{files}"]
+files = ["*.cs"]
+reader = "sarif"
+exits = [0]
+blocks = []
+
+[semgrep-java]
+command = ["semgrep", "scan", "--sarif", "--metrics=off", "--disable-version-check", "--config", "p/java", "{files}"]
+files = ["*.java"]
+reader = "sarif"
+exits = [0]
+blocks = []

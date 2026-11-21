@@ -1,0 +1,12 @@
+records b395fae7480cd39bdec94a695b47b6f9510533ba
+tests/test_demo.py  the spec names it
+tests/test_demo_edges.py  a changed test file
+tests/test_gate.py  its record names specs/038-demo-makes-a-project-with-one-feature-to-land.md
+tests/test_login.py  its record names rudnik/role.py
+tests/test_login_edges.py  its record names rudnik/role.py
+tests/test_order.py  its record names specs/038-demo-makes-a-project-with-one-feature-to-land.md
+tests/test_order_bytes.py  its record names specs/038-demo-makes-a-project-with-one-feature-to-land.md
+tests/test_plan_check.py  its record names rudnik/role.py
+tests/test_review.py  its record names rudnik/role.py
+tests/test_review_edges.py  its record names rudnik/role.py
+tests/test_tree.py  its record names specs/038-demo-makes-a-project-with-one-feature-to-land.md

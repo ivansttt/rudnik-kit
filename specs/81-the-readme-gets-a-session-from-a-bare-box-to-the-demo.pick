@@ -1,0 +1,5 @@
+records 6eb2e102e5c94f57b2c02627edaafc9f4b5e8bde
+tests/test_privacy_commits.py  its record names README.md
+tests/test_readme.py  it failed last time
+tests/test_rehearse.py  the spec names it
+tests/test_rehearse_plea_judged.py  its record names README.md

@@ -1,0 +1,7 @@
+records c3704187bb0f9d501d7990ebb34096072052029b
+tests/test_creds.py  its record names rudnik/sandbox.py
+tests/test_order.py  its record names specs/46-a-container-ends-with-what-started-it.md
+tests/test_order_bytes.py  its record names specs/46-a-container-ends-with-what-started-it.md
+tests/test_sandbox.py  it failed last time
+tests/test_sandbox_sweep.py  the spec names it
+tests/test_sandbox_sweep_unjudged.py  its record names rudnik/sandbox.py

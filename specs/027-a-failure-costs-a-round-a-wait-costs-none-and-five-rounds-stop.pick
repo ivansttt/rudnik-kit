@@ -1,0 +1,3 @@
+records dd2f9c52cac9506bdc3282e362bf143ed1f901c5
+tests/test_loop_in_process.py  its record names rudnik/loop.py
+tests/test_stops.py  the spec names it

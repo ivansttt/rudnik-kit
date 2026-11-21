@@ -1,0 +1,11 @@
+records 1dd7b0e36f1e40689006c7db2b6aef6df192844c
+tests/real/test_real.py  its record names rudnik/creds.py
+tests/test_build.py  its record names rudnik/creds.py
+tests/test_creds.py  the spec names it
+tests/test_demo.py  its record names rudnik/loop.py
+tests/test_hand.py  its record names rudnik/creds.py
+tests/test_loop.py  its record names specs/79-end-removes-the-logins-a-killed-call-left.md
+tests/test_plan.py  its record names specs/79-end-removes-the-logins-a-killed-call-left.md
+tests/test_rehearse.py  its record names rudnik/creds.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/creds.py
+tests/test_review.py  its record names rudnik/loop.py

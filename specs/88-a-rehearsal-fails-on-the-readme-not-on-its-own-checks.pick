@@ -1,0 +1,7 @@
+records ee0635239a632e44ba9c9c0283db5dacd4900a8f
+tests/test_add.py  its record names tests/test_rehearse.py
+tests/test_demo.py  its record names specs/88-a-rehearsal-fails-on-the-readme-not-on-its-own-checks.md
+tests/test_doctor.py  its record names tests/test_rehearse.py
+tests/test_doctor_misses.py  its record names tests/test_rehearse.py
+tests/test_rehearse.py  the spec names it
+tests/test_rehearse_plea_judged.py  it failed last time

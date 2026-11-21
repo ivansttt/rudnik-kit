@@ -1,0 +1,3 @@
+records 12ef90e7eb7a962192f49b4fb2149694abf27af0
+tests/test_rehearse.py  its record names specs/76-rehearse-judges-a-plea-by-its-question.md
+tests/test_rehearse_plea_judged.py  the spec names it

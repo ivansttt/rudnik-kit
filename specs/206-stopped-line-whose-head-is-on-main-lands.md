@@ -1,0 +1,23 @@
+# A stopped line whose own head is on main reads landed
+
+## What
+Split from 200-a-stopped-line-on-main-reads-landed. That spec stopped for the project session to decide, after 3 builds without a landing: split the spec or change it. Its work so far is the tag archive/200-a-stopped-line-on-main-reads-landed: fdb84157 is the code and b567790a the locked walk. Start from it and reuse what holds. Two parts change, as named below: what counts as eligible, and where the stop is cleared.
+
+A feature can land on main and still stop, because the order write after the landing failed. Its line then stays `<box> stopped <claim> ...` for good. After this change the line reads landed and the feature finishes. It takes two writes, each on its own tick, and either may fail or crash without stranding the feature.
+
+1. The line. A tick in `_one` (rudnik/loop.py) handles each stopped feature of this box whose line is still (BOX, stopped, claim). The feature's status `head` must be a landing that the landing step itself recognises: `land._found_again(f, "origin/main", head)` returns a commit. That check covers the subject `Land <spec>`, only exact `Branch-Commit: <head>` trailers, `head` as the second parent, and that commit's own order line `landed <head[:12]>`. A bare trailer match through `loop._on_main` is not enough and is not used for this. For such a feature the tick writes the line `landed <head[:12]>` through `order.change`, with the same words rudnik/land.py writes. Inside the change it first re-reads the line and raises `order.Lost` unless the line is still (BOX, stopped, claim). That way another box's line, another claim's line, or a concurrent retry is left alone. `Order.land(spec, sha, claim, *held)` takes the states it may land from. With none given it takes `building` alone, so every existing caller keeps its behaviour. This step does not touch the feature's status.
+
+2. The status. On any later tick the line no longer carries the claim, so `_one` sends the feature to `_not_mine`. Today `_not_mine` returns at once for a stopped feature. After this change it handles one case first: the status `stopped` is a table whose `claim` equals the status `claim` (a stop under its claim, never `_stop_finishing`'s stop, whose claim is None), and the feature's line on main as this tick read it is exactly `landed <head[:12]>`. Then it drops `stopped` and `finishing` from the status in one hold and goes on down the existing path: landing step, `land._found_again`, `land._done`. That path writes the claim's one `landed` ledger record and removes the folder. Because the status is cleared from what main says, and not right after the push, a crash or a failed status write between the two writes only delays the finish by a tick. Any other stopped feature in `_not_mine` is left as it is today. A `_stop_finishing` stop therefore still stands and never loops.
+
+A `cli.Refused` from `git log` is said once by `_move`, and the feature stays stopped. A stopped feature whose landing `_found_again` does not find is left untouched: its line, its status and its folder.
+
+## Acceptance
+- [x] Test first: extend `test_a_ready_spec_is_taken_built_gated_reviewed_and_landed_with_nobody_watching` in `tests/test_loop.py` (b567790a holds a walk to start from). A second spec lands on main through the walk. Its feature is then put back stopped: folder and status kept, with the kit's stop under its claim set (as `stops.stop` writes it), and its order line rewritten `<box> stopped <claim> cannot-land`. Within the next few ticks its line reads `landed <head[:12]>`, the ledger holds exactly one `landed` record for its claim, and its folder is gone. Meanwhile a stopped feature whose head is not on main still reads stopped and keeps its folder. On the kit as it is, the line stays stopped. The walk asserts no count of rudnik/ lines: the two budget tests below are the only line bars.
+- [x] Bounded growth: `rudnik/` ends no more than 40 lines above the origin/main it merges onto. That was 10,378 lines at Land 201 on 20 Nov 2026, counted as the budget tests count them. In `tests/test_module_budget.py`, `RUDNIK_LINES_BEFORE_143` rises by 40 from the value main holds (10,358 at Land 201, so 10,398). In `tests/test_land_edges.py`, `RUDNIK_LINES_BEFORE_184` rises by 40 from the value main holds (10,369 at Land 201, so 10,409). Each gets the comment line `# spec 200's split grants it, 20 Nov 2026, a stopped line on main reads landed: +40.` above it. If main has moved either constant since, add 40 to the value main holds, not to the numbers here. No other assertion in either file changes.
+
+## Files
+- rudnik/loop.py
+- rudnik/order.py
+- tests/test_loop.py
+- tests/test_module_budget.py
+- tests/test_land_edges.py

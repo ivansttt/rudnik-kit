@@ -1,0 +1,4 @@
+records ca6de7baafd51c6d53b8d2f3ae2772bccc7b2058
+tests/test_lock_freeze.py  the spec names it
+tests/test_rehearse.py  its record names plugins/lock/pyproject.toml
+tests/test_rehearse_plea_judged.py  its record names plugins/lock/pyproject.toml

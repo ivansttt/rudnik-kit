@@ -1,0 +1,20 @@
+[project]
+name = "rudnik-night"
+version = "0.1.0"
+description = "A rudnik tick: one box runs the whole check on main once a day and keeps the verdict on the remote."
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["rudnik"]
+
+[project.entry-points."rudnik.ticks"]
+night = "rudnik_night"
+
+[project.entry-points."rudnik.verbs"]
+night = "rudnik_night"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["rudnik_night"]

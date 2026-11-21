@@ -1,0 +1,20 @@
+records d72247a53b366757919b668c7fc3325773e8d2ca
+tests/test_add.py  its record names tests/test_loop.py
+tests/test_beat.py  its record names rudnik/cli.py
+tests/test_build.py  its record names rudnik/cli.py
+tests/test_demo.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_doctor.py  its record names tests/test_loop.py
+tests/test_doctor_misses.py  its record names tests/test_loop.py
+tests/test_gate.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_hand.py  its record names rudnik/loop.py
+tests/test_land.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_land_edges.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_ledger_contract.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_loop.py  the spec names it
+tests/test_loop_in_process.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_order.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_order_bytes.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_plan.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_plan_moved.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_plan_tick.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md
+tests/test_plan_verb.py  its record names specs/97-a-plug-in-holds-a-ready-spec-and-names-its-start.md

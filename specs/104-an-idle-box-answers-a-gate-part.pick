@@ -1,0 +1,23 @@
+records 84f0f203bb5a6b1264cb61b9e7523cca9748e07a
+tests/test_add.py  its record names tests/test_workers.py
+tests/test_beat.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_board.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_build.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_demo.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_doctor.py  its record names tests/test_workers.py
+tests/test_doctor_misses.py  its record names tests/test_workers.py
+tests/test_gate.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_gpu.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_hand.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_land.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_land_edges.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_ledger_contract.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_loop.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_order.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_order_bytes.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_plan.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_plan_moved.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_plan_tick.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_plan_verb.py  its record names specs/104-an-idle-box-answers-a-gate-part.md
+tests/test_rehearse.py  it failed last time
+tests/test_workers.py  the spec names it

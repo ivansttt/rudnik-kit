@@ -1,0 +1,9 @@
+records 18731bcbca109795d7d5aa4dc96fd426bd19021b
+tests/test_build.py  its record names specs/83-the-rehearsal-box-runs-rootless-podman.md
+tests/test_demo.py  its record names specs/83-the-rehearsal-box-runs-rootless-podman.md
+tests/test_hand.py  its record names specs/83-the-rehearsal-box-runs-rootless-podman.md
+tests/test_loop.py  its record names specs/83-the-rehearsal-box-runs-rootless-podman.md
+tests/test_plan.py  its record names specs/83-the-rehearsal-box-runs-rootless-podman.md
+tests/test_rehearse.py  the spec names it
+tests/test_rehearse_plea_judged.py  its record names specs/83-the-rehearsal-box-runs-rootless-podman.md
+tests/test_review.py  its record names specs/83-the-rehearsal-box-runs-rootless-podman.md

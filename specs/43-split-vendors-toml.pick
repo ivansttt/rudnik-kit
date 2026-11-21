@@ -1,0 +1,3 @@
+records 8b85e2a423f3a99bbe2e4ea837c104d2a89ceec1
+tests/test_split_vendors_toml.py  the spec names it
+tests/test_vendors_fragments.py  a changed test file
