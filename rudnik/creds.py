@@ -239,9 +239,9 @@ def _carry(
 
 
 def _renewal_free(path: Path) -> bytes | None:
-    """The host's login file with no refresh token, no API key and renewed now; None when it cannot be read.
+    """The host's login file as a call's home takes it; None when unread, and the seat's CLI says it is logged out.
 
-    A seat with no readable login is carried in with none, and its CLI says it is logged out.
+    Codex's loses its refresh token and API key and is marked renewed now (the host renews it); any other goes as it is.
     """
     try:
         data: object = json.loads(path.read_text(encoding="utf-8"))
@@ -250,10 +250,10 @@ def _renewal_free(path: Path) -> bytes | None:
     if not conf.is_table(data):
         return None
     tokens = data.get("tokens")
-    if conf.is_table(tokens):
+    if conf.is_table(tokens):  # Codex's alone: a Google login renews itself (spec 253)
         tokens[REFRESH_FIELD] = ""
-    data[API_KEY_FIELD] = None
-    data[RENEWED_FIELD] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        data[API_KEY_FIELD] = None
+        data[RENEWED_FIELD] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     return json.dumps(data).encode()
 
 

@@ -35,6 +35,7 @@ from test_steps import _home  # pyright: ignore[reportImplicitRelativeImport]
 
 from rudnik import cli, conf, feature, order, seats, stops
 from rudnik.ticks import tidy
+from rudnik.verbs import add
 
 BOX = socket.gethostname().split(".")[0]
 CLEAN = '{"findings": []}'
@@ -458,19 +459,35 @@ def _is(line: str, spec: str, kind: str) -> bool:
 def test_a_ready_spec_is_taken_built_gated_reviewed_and_landed_with_nobody_watching(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    spec = "001-the-feature-says-what-it-is"
+    spec = "004-the-feature-says-what-it-is"
     second = "002-the-second-lands-then-stops"
     third = "003-the-third-stops-off-main"
     files = {
         "justfile": JUSTFILE,
         ".rudnik.toml": 'check = "test -f feature.txt"\n',
-        f"specs/{spec}.md": _spec("The feature says what it is", ["feature.txt"]),
         f"specs/{second}.md": _spec("The second lands then stops", ["second.txt"]),
         f"specs/{third}.md": _spec("The third stops off main", ["third.txt"]),
-        order.ORDER: f"next 4\n{spec} ready\n{second} withdrawn\n{third} withdrawn\n",
+        order.ORDER: f"next 4\n{second} withdrawn\n{third} withdrawn\n",
     }
     box = _Box(tmp_path, files, capsys, monkeypatch)
     try:
+        # Spec 225: `rudnik add` put the kit's spec skill on main, and it names `rudnik push`.
+        skill = _git("--git-dir", str(box.remote), "show", f"main:{add.SKILL}")
+        assert skill == add.SKILL_SOURCE.read_text(encoding="utf-8").strip(), skill
+        assert "rudnik push" in skill, skill
+        # A spec written in the skill's shape, named by its slug, is pushed and numbered after the order's next.
+        written = box.tmp / "the-feature-says-what-it-is.md"
+        _ = written.write_text(
+            _spec(
+                "The feature says what it is", ["feature.txt", "tests/test_feature.py"]
+            )
+            + "\n## Acceptance\n- [ ] `test_feature` finds feature.txt\n",
+            encoding="utf-8",
+        )
+        _ = capsys.readouterr()
+        assert cli.main(["push", str(written)]) == 0
+        assert capsys.readouterr().out == f"{box.name}: specs/{spec}.md ready\n"
+
         counted = box.tmp / "counted"
         _ = (box.ticks_dir / f"{RAISES}.py").write_text(TICK_RAISES, encoding="utf-8")
         _ = (box.ticks_dir / f"{COUNTS}.py").write_text(

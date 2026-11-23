@@ -64,13 +64,20 @@ def main(args: list[str]) -> int:
         said, code = (f"unsent {unsent}" if unsent else f"{queued} queued"), 0
     elif os.environ.get(OFF) is not None:
         said, code = f"alerts are off: {OFF} is set", 1
-    elif not _config()[0]:
-        said, code = "alerts send nowhere: config.toml has no [alerts] url", 1
+    elif missing := unset():
+        said, code = missing, 1
     else:
         code = 0 if post("rudnik: a test message", "rudnik: a test message") else 1
         said = "the test message was " + ("not taken" if code else "taken")
     print(f"rudnik alerts: {said}")
     return code
+
+
+def unset() -> str | None:
+    """The lines to add for an alert to be sent (doctor, spec 219); None with a url, or muted on purpose by RUDNIK_NO_ALERTS."""
+    if _config()[0] or os.environ.get(OFF) is not None:
+        return None
+    return f'no alert is sent: add a line url = "https://ntfy.sh/<topic>" under an [alerts] line in {conf.mine_path()}'
 
 
 def post(title: str, body: str, priority: str = "high") -> bool:

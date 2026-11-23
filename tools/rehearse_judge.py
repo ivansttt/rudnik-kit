@@ -273,12 +273,12 @@ def _landing(
 
 
 def _judge_landing(system: System, evidence: Path, start: int) -> None:
-    system.ledger = _ledger(evidence / "state")
-    if (
-        system.task
-    ):  # spec 174: a pair's landings are judged together, on the shared remote
+    system.ledger = _ledger(evidence / "rudnik")
+    if system.task:  # spec 174: a pair's landings are judged together; spec 227: a box that took nothing fails alone
+        if not [r for r in system.ledger if r.get("kind") == "take"]:
+            system.reasons.append("this box took nothing from the shared remote")
         return
-    remote = evidence / "origin.git"
+    remote = evidence / "rudnik-demo.git"
     try:
         plan = _git("--git-dir", remote, "show", "main:PLAN.md")
         made = _lands(remote, start)

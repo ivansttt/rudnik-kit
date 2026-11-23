@@ -17,7 +17,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from rudnik import conf, quota
+from rudnik import conf, local, quota
 
 GRACE_SECONDS = 5
 POLL_SECONDS = 0.1
@@ -260,8 +260,9 @@ def attempt(
     """Run model on seat with prompt and say how it ended; nothing of the call runs once this returns."""
     at = time.time() if now is None else now
     _check_prompt(row, prompt)
-    # Before the doors: a row that cannot run must not take one of a key's calls.
-    cmd = _command(seat, row, model, prompt, session, effort)
+    # Before the doors: a row that cannot run must not take one of a key's calls. A `url` seat runs no command.
+    asked = local.asks(row)
+    cmd = [] if asked else _command(seat, row, model, prompt, session, effort)
     for door in (*before, _metered):
         held = door(seat, at)
         if held is not None:
@@ -269,21 +270,24 @@ def attempt(
     env = _env(row)
     data = None if _by_arg(row) else prompt.encode()
     started = time.monotonic()
-    with box(seat) if box else contextlib.nullcontext(_same) as wrap:
-        given = _row_env(row)
-        ran = wrap(cmd, given)
-        # What the box filled reaches the process by its environment, never its command (spec 014).
-        env.update({k: v for k, v in given.items() if KEY_FIELD not in v})
-        try:
-            rc, out, err = _run(ran, env, data, cwd, timeout)
-        except OSError as error:
-            # Exactly the first word and the reason: the error's own message and filename may
-            # name the rest of the command or the cwd.
-            said = f"{ran[0]}: {_reason(error)}"
-            kept = _session_after(row, session, None)
-            return Result(
-                "failed", "", said, time.monotonic() - started, None, None, kept
-            )
+    if asked:
+        rc, out, err = local.ask(row, model, prompt, timeout)
+    else:
+        with box(seat) if box else contextlib.nullcontext(_same) as wrap:
+            given = _row_env(row)
+            ran = wrap(cmd, given)
+            # What the box filled reaches the process by its environment, never its command (spec 014).
+            env.update({k: v for k, v in given.items() if KEY_FIELD not in v})
+            try:
+                rc, out, err = _run(ran, env, data, cwd, timeout)
+            except OSError as error:
+                # Exactly the first word and the reason: the error's own message and filename may
+                # name the rest of the command or the cwd.
+                said = f"{ran[0]}: {_reason(error)}"
+                kept = _session_after(row, session, None)
+                return Result(
+                    "failed", "", said, time.monotonic() - started, None, None, kept
+                )
     seconds = time.monotonic() - started
     text = out.decode(errors="replace")
     header = err.decode(errors="replace")

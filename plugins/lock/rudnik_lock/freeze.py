@@ -6,7 +6,8 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from rudnik import build, feature, project, role
+from rudnik import build, creds, feature, project, role
+from rudnik.stops import rule
 
 LOCK = "refs/rudnik/lock/"
 FROZEN = "LOCKED the spec's locked test was changed; put it back as the lock wrote it"
@@ -21,6 +22,14 @@ Entry = tuple[str, str]  # what lies at a path: its kind and object id
 Run = subprocess.CompletedProcess[bytes]
 Ask = Callable[..., role.Result]  # build.round's build call, its prompt and authors
 MERGE_ERROR = 255  # git merge-file's exit on an error; below, its count of conflicts
+HEARING = """The builder of the spec below may never change the tests locked for it ({paths}), and it says one is wrong:
+{claim}
+Read the spec, those tests and the repository. Answer {{"verdict": "keep", "why": "<one line>"}} when the test holds the
+spec, or {{"verdict": "lift", "why": "<one line>"}} when it asks for what the spec does not.
+
+The spec:
+{spec}"""
+KEPT = "A hearing of another family kept the locked test you disputed; make it pass: "
 
 
 def judge(
@@ -48,7 +57,48 @@ def mended(f: feature.Feature, head: str | None, ask: Ask) -> str | None:
     authors = tuple(build._words(f.status, "authors"))  # pyright: ignore[reportPrivateUsage]
     asked = ask(f"{f.spec}: {frozen}\nCommit.", authors=authors) if frozen else None
     new = build.take(f) if asked is not None and asked.state == "ok" else None
+    _hear(f, authors)
     return new if new and not judge(f.project, f.spec, f.repo, base, new)[0] else head
+
+
+def _hear(f: feature.Feature, authors: tuple[str, ...]) -> None:
+    """A builder's BLOCKED of a locked spec heard once by a family that did not build it (spec 270): `keep` rules its why
+    and sets the BLOCKED aside, so the round goes on; `lift`, no answer or a call that raises leaves the BLOCKED to the
+    planner's mend."""
+    claim = feature.handed(f, build.BLOCKED, build.BLOCKED_CAP_BYTES)
+    lock = _fetched_lock(f.project, f.spec, f.repo) if claim else None
+    paths = _out(f.project, f.repo, "log", "-1", TRAILERS, lock) if lock else None
+    if not paths or "heard" in f.status:
+        return
+    text = project.show(f.project, f"specs/{f.spec}.md") or ""
+    told = claim.decode("utf-8", errors="replace").strip() if claim else ""
+    asked = HEARING.format(paths=" ".join(paths.split()), claim=told, spec=text)
+    box = creds.box(f.tree, "read", f.homes, "review")
+    try:
+        got = role.ask(
+            "review", asked, cwd=f.tree, authors=authors, check=_two, box=box
+        )
+    except Exception as err:  # noqa: BLE001 - a hearing that raises is no answer: the BLOCKED goes to the mend
+        got = role.Result("error", why=str(err))
+    said = (got.answer or {}) if got.state == "ok" else {}
+    verdict = str(said.get("verdict", got.state))
+    why = " ".join(str(said.get("why", got.why)).split())
+    with f.hold() as status:
+        status["heard"] = f"{verdict}: {why}"
+        if verdict == "keep":
+            rule(status, KEPT + why)
+    if verdict == "keep":
+        _ = build._blocked(f)  # pyright: ignore[reportPrivateUsage]
+
+
+def _two(answer: object) -> list[str]:
+    """A hearing's answer: exactly a verdict, keep or lift, and its why."""
+    fields = answer if isinstance(answer, dict) else {}
+    if set(fields) == {"verdict", "why"} and fields["verdict"] in ("keep", "lift"):
+        return [] if isinstance(fields["why"], str) else ["why is not a string"]
+    return [
+        'answer {"verdict": "keep" or "lift", "why": "<one line>"} and nothing else'
+    ]
 
 
 def _line(name: str, tree: Path, commits: tuple[str, ...], path: str) -> str | None:

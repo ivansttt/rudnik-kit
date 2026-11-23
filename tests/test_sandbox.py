@@ -5,6 +5,7 @@ import collections.abc
 import contextlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -48,8 +49,11 @@ except ImportError:
 # create`, `rm`, `exists`, `inspect`, `ls` and `connect`. As a real runtime does, `run` fails (125) on a rudnik-
 # network it does not know, and `network rm` refuses (2) a network a container it has not ended is on. The control
 # network_fail names a `network` verb that fails (125) with a line on stderr.
+# Spec 241: a container holds an address on each network it joins (by `run` or `network connect`), the same made-up
+# one for the same container and network, and `inspect` shows it at NetworkSettings.Networks.<network>.IPAddress;
+# the control no_address shows each blank.
 FAKE = r"""#!{python}
-import fcntl, json, os, re, signal, sys, time
+import fcntl, hashlib, json, os, re, signal, sys, time
 from pathlib import Path
 
 HOME = Path({home!r})
@@ -137,9 +141,14 @@ def find(state, key):
     return None
 
 
+def address(name, network):
+    return "10.89.{{}}.{{}}".format(*hashlib.sha256(f"{{name}} {{network}}".encode()).digest()[:2])
+
+
 def view(name, box):
+    nets = {{n: {{"IPAddress": "" if control.get("no_address") else a}} for n, a in box.get("addresses", {{}}).items()}}
     return {{"Id": box["id"], "ID": box["id"], "Names": [name], "Name": name, "Labels": box["labels"],
-             "State": "running", "Status": "Up", "Image": "rudnik:test"}}
+             "State": "running", "Status": "Up", "Image": "rudnik:test", "NetworkSettings": {{"Networks": nets}}}}
 
 
 def render(fmt, name, box):
@@ -201,7 +210,7 @@ if sub == "run":
     if names:
         def start(state):
             state[names[0]] = {{"id": os.urandom(32).hex(), "labels": labels, "pid": os.getpid(), "after_rm": None,
-                                "networks": joined}}
+                                "networks": joined, "addresses": {{n: address(names[0], n) for n in joined}}}}
         locked(start)
     print("fake runtime: ran", " ".join(argv))
     sys.stdout.flush()
@@ -266,6 +275,7 @@ if sub == "network" and rest:
                 print("Error: no such network or container", file=sys.stderr)
                 return 125
             state[given[1]].setdefault("networks", []).append(given[0])
+            state[given[1]].setdefault("addresses", {{}})[given[0]] = address(given[1], given[0])
             return 0
         return 0
     sys.exit(networked(network))
@@ -533,10 +543,6 @@ REGISTRIES = (
     "api.nuget.org",
 )
 PROXY_PORT = "3128"
-# Spec 211's grant in tests/test_module_budget.py, the grant directly above it on main, and the bound it raises.
-BUDGET_LINE = "# spec 211's ## Size, 20 Nov 2026, a call's own internal network and proxy, for 211 and 212 (209): +180."
-BUDGET_BEFORE = "# spec 208's ## Size, 20 Nov 2026, a call's egress proxy, 122 lines in the 180 archive (208): +130."
-BUDGET_BASE, BUDGET_GROWTH = 10656, 180
 
 
 class SELinux:
@@ -839,6 +845,8 @@ def test_each_kind_of_sandbox_gets_its_network_its_tree_and_its_limits(
         asked = runtime.calls()[before:]
         made = [c for c in asked if _network_call(c, "create") and network in c]
         assert len(made) == 1 and "--internal" in made[0] and _owned(made[0]), asked
+        # Spec 241: podman's network runs no DNS server of its own, so the proxy resolves by the box's resolvers.
+        assert "--disable-dns" in made[0], made[0]
         assert runtime.networks()[network]["internal"] is True, runtime.networks()
         started = _started(asked, proxy)
         assert len(started) == 1 and _owned(started[0]), asked
@@ -856,6 +864,18 @@ def test_each_kind_of_sandbox_gets_its_network_its_tree_and_its_limits(
         ], started[0]
         joins = cast("dict[str, list[str]]", runtime.known()[proxy]).get("networks")
         assert joins is not None and network in joins, runtime.known()
+        # Spec 241: after its connect the proxy's address on the network is read by inspect, and the line names the
+        # proxy at that address, its variables still naming it by its container name.
+        inspected = [
+            i
+            for i, c in enumerate(asked)
+            if _sub(c) == "inspect" and proxy in c and "json" in _options(c, "--format")
+        ]
+        assert inspected and inspected[-1] > connected[0], asked
+        addresses = cast("dict[str, dict[str, str]]", runtime.known()[proxy])[
+            "addresses"
+        ]
+        assert _options(built, "--add-host") == [f"{proxy}:{addresses[network]}"], built
         _ = subprocess.run(
             built, check=True, capture_output=True, stdin=subprocess.DEVNULL
         )
@@ -895,6 +915,10 @@ def test_each_kind_of_sandbox_gets_its_network_its_tree_and_its_limits(
         assert [len(s) for s in starts] == [1, 1], starts
         assert proxy_hosts(starts[0][0]) == ["api.anthropic.com", *REGISTRIES]
         assert proxy_hosts(starts[1][0]) == ["api.openai.com", *REGISTRIES]
+        hosted = [_options(line, "--add-host") for line in pair]
+        assert [[h.partition(":")[0] for h in a] for a in hosted] == [
+            [p] for _, p in egresses
+        ], hosted
         raise RuntimeError("both blocks left")
     assert len(pair) == 2, pair
     for network, proxy in (_egress(line) for line in pair):
@@ -977,6 +1001,32 @@ def test_each_kind_of_sandbox_gets_its_network_its_tree_and_its_limits(
     )
     assert proxy not in runtime.known() and networks[0] not in runtime.networks()
 
+    # Spec 241: the proxy's inspect shows no address on the network: entering the block raises Cannot, the body never
+    # runs, and the proxy is ended and the network removed, as for a failed connect.
+    runtime.control(no_address=True)
+    entered = []
+    before = len(runtime.calls())
+    with (
+        pytest.raises(rudnik_sweep.Cannot, match="could not read the address of"),
+        sb.wrapper(
+            tree, "build", home=home, deps=deps, hosts=["api.anthropic.com"]
+        ) as wrap,
+    ):
+        entered.append(wrap(["claude", "-p"], {"LANG": "C.UTF-8"}))
+    runtime.control()
+    assert entered == []
+    asked = runtime.calls()[before:]
+    made = [w for c in asked if _network_call(c, "create") for w in c]
+    networks = [w for w in made if w.startswith("rudnik-egress-")]
+    assert len(networks) == 1, asked
+    proxy = f"{networks[0].removeprefix('rudnik-egress-')}-egress"
+    assert [_name(c) for c in asked if _sub(c) == "run"] == [proxy], asked
+    assert _ended(asked, proxy), asked
+    assert any(_network_call(c, "rm", "remove") and networks[0] in c for c in asked), (
+        asked
+    )
+    assert proxy not in runtime.known() and networks[0] not in runtime.networks()
+
     # The gate's check keeps no network at all, hosts or not: --network none, and no network or proxy is asked for.
     gated: list[str] = []
     before = len(runtime.calls())
@@ -1006,26 +1056,23 @@ def test_each_kind_of_sandbox_gets_its_network_its_tree_and_its_limits(
     size = (ROOT / "rudnik" / "sandbox.py").read_bytes().count(b"\n")
     assert size <= 400, size
     assert not (ROOT / "tests" / "module_ceilings.toml").exists()
-
-    # Bounded growth: the bound rises by 180 from main's, spec 211's grant directly above it after spec 208's; spec
-    # 208's lock finds the bound by its name, not by the value it had.
-    budget = (ROOT / "tests" / "test_module_budget.py").read_text(encoding="utf-8")
-    budget_lines = budget.splitlines()
-    bounds = [
-        i
-        for i, line in enumerate(budget_lines)
-        if line.startswith("RUDNIK_LINES_BEFORE_143 = ")
+    # Spec 241: egress yields the joins, so reach.py keeps no function of that name and nothing calls one.
+    defined = {
+        node.name
+        for node in ast.walk(ast.parse(reach.read_text(encoding="utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "joins" not in defined, defined
+    called = re.compile("reach" + r".joins")
+    calling = [
+        path
+        for folder in ("rudnik", "plugins", "tests")
+        for path in (ROOT / folder).rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and called.search(path.read_bytes().decode("utf-8", "replace"))
     ]
-    assert len(bounds) == 1, bounds
-    assert budget_lines[bounds[0]] == (
-        f"RUDNIK_LINES_BEFORE_143 = {BUDGET_BASE + BUDGET_GROWTH}"
-    ), budget_lines[bounds[0]]
-    assert budget_lines[bounds[0] - 2 : bounds[0]] == [BUDGET_BEFORE, BUDGET_LINE], (
-        budget_lines[bounds[0] - 3 : bounds[0] + 1]
-    )
-    egress_lock = (ROOT / "tests" / "test_egress.py").read_text(encoding="utf-8")
-    assert f"RUDNIK_LINES_BEFORE_143 = {BUDGET_BASE}" not in egress_lock
-    assert BUDGET_BEFORE in egress_lock and "RUDNIK_LINES_BEFORE_143 = " in egress_lock
+    assert calling == [], calling
 
     # A container the runtime lists for ever cannot be ended, and the wrapper says so.
     runtime.control(sticky=True)
@@ -1154,6 +1201,49 @@ def test_a_call_with_no_host_still_holds_its_proxy_and_its_env_cannot_name_anoth
     url = f"http://{proxy}:{PROXY_PORT}"
     assert all(_env_option(line, v) == [url] for v in variables), line
     conf.mine_path().unlink()
+
+
+# Spec 241: a runtime whose container inspect fails (125), its stderr holding what reads as the proxy's address.
+FAILED_INSPECT = """#!/bin/sh
+if [ "$1" = inspect ]; then
+    for proxy; do :; done
+    printf '[{{"NetworkSettings": {{"Networks": {{"rudnik-egress-%s": {{"IPAddress": "192.0.2.2"}}}}}}}}]\\n' "${{proxy%-egress}}" >&2
+    exit 125
+fi
+exec {real} "$@"
+"""
+
+
+def test_a_failed_inspect_of_the_proxy_reads_no_address_whatever_it_says(
+    box: Path,
+) -> None:
+    """The proxy's inspect fails: entering the block raises Cannot, the body never runs, and the proxy is ended and
+    its network removed, though the failure's stderr reads as an address."""
+    assert sandbox is not None
+    runtime = Runtime(box)
+    podman = box / "bin" / "podman"
+    real = podman.rename(box / "bin" / "podman-real")
+    _ = podman.write_text(
+        FAILED_INSPECT.format(real=shlex.quote(str(real))), encoding="utf-8"
+    )
+    podman.chmod(0o755)
+    tree = conf.state_dir().resolve() / "trees" / "inspected"
+    tree.mkdir(parents=True)
+    entered: list[list[str]] = []
+    with (
+        pytest.raises(rudnik_sweep.Cannot, match="could not read the address of"),
+        sandbox.wrapper(tree, "build", hosts=["api.anthropic.com"]) as wrap,
+    ):
+        entered.append(wrap(["true"], {}))
+    assert entered == []
+    proxies = _proxies(runtime.calls())
+    assert len(proxies) == 1, runtime.calls()
+    (proxy,) = _options(proxies[0], "--name")
+    network = f"rudnik-egress-{proxy.removesuffix('-egress')}"
+    assert network in [
+        w for c in runtime.calls() if _network_call(c, "create") for w in c
+    ]
+    assert proxy not in runtime.known() and network not in runtime.networks()
 
 
 def test_no_sandbox_runs_in_the_tree_and_says_so(

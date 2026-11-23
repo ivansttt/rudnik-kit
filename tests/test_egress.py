@@ -204,17 +204,6 @@ def test_the_proxy_is_one_stdlib_module_run_with_its_port_and_hosts_and_its_grow
             run.wait()
     assert _refused(port)
 
-    # The budget grants the module's measured size, among the unbroken grant lines above the bound, found by name.
-    budget = (ROOT / "tests" / "test_module_budget.py").read_text(encoding="utf-8")
-    assert budget.count("\nRUDNIK_LINES_BEFORE_143 = ") == 1, budget[-400:]
-    above = budget.partition("\nRUDNIK_LINES_BEFORE_143 = ")[0].splitlines()
-    comments = [line.startswith("#") for line in reversed(above)] + [False]
-    grants = above[len(above) - comments.index(False) :]
-    assert (
-        "# spec 208's ## Size, 20 Nov 2026, a call's egress proxy, 122 lines in the 180 archive (208): +130."
-        in grants
-    ), grants
-
 
 @contextmanager
 def _serving(

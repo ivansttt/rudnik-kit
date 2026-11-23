@@ -50,9 +50,28 @@ exec {python} -c 'import sys; from rudnik import cli; sys.exit(cli.main(sys.argv
 """
 
 
-def _settings(parts: int) -> str:
-    """The project's .rudnik.toml: the check, and the units named as a glob split into parts."""
-    return f'check = {json.dumps(CHECK)}\n\n[workers]\nunits = "tests/unit_*.py"\nparts = {parts}\n'
+def _settings(parts: int, reach: bool = False) -> str:
+    """The project's .rudnik.toml: the check, and the units named as a glob split into parts (and reach asked for)."""
+    asked = "reach = true\n" if reach else ""
+    return f'check = {json.dumps(CHECK)}\n\n[workers]\nunits = "tests/unit_*.py"\nparts = {parts}\n{asked}'
+
+
+# Spec 283: Python a unit imports, itself or through another module, and what each unit imports; a fixture a unit names
+# by its folder and file, and a module a unit loads by its name.
+APP = {
+    "tests/data/rows.json": "[]\n",
+    "src/app/greet.py": "HELLO = 1\n",
+    "tests/unit_3.py": 'from pathlib import Path\nROWS = Path(__file__).parent / "data" / "rows.json"\n',
+    "tests/unit_4.py": 'import importlib\nGREET = importlib.import_module("app." + "greet")\n',
+    "src/app/__init__.py": "",
+    "src/app/core.py": "from . import util\n",
+    "src/app/util.py": "X = 1\n",
+    "src/app/other.py": "import os\n",
+    "tests/helper.py": "import app.other\n",
+    "tests/unit_0.py": "from app import core\n",
+    "tests/unit_1.py": "import helper\n",
+    "tests/unit_2.py": "from app.core import util\n",
+}
 
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -164,21 +183,34 @@ class Walk:
         _ = self.bare("update-ref", ref, commit)
         return commit
 
-    def new_main(self, parts: int) -> None:
-        """origin/main with `parts = <parts>` in its .rudnik.toml."""
+    def new_main(
+        self, parts: int, reach: bool = False, files: dict[str, str] | None = None
+    ) -> None:
+        """origin/main with `parts = <parts>` (and reach) in its .rudnik.toml, and files written."""
         _ = self.hand_git("checkout", "-q", "--detach", self.main)
-        _ = (self.hand / ".rudnik.toml").write_text(_settings(parts), encoding="utf-8")
+        for path, text in {
+            ".rudnik.toml": _settings(parts, reach),
+            **(files or {}),
+        }.items():
+            (self.hand / path).parent.mkdir(parents=True, exist_ok=True)
+            _ = (self.hand / path).write_text(text, encoding="utf-8")
+        _ = self.hand_git("add", "-A")
         _ = self.hand_git("commit", "-q", "-am", f"parts = {parts}")
         _ = self.hand_git("push", "-q", "origin", "HEAD:refs/heads/main")
         self.main = self.hand_git("rev-parse", "HEAD")
 
     def merge(
-        self, label: str, add: Sequence[str] = (), drop: Sequence[str] = ()
+        self,
+        label: str,
+        add: Sequence[str] = (),
+        drop: Sequence[str] = (),
+        note: str = "feature.txt",
     ) -> str:
         """The merge of a branch off main with main, as the gate makes it, on the remote as refs/heads/<label>."""
         _ = self.hand_git("checkout", "-q", "--detach", self.main)
-        for path in ("feature.txt", *add):
-            _ = (self.hand / path).write_text(f"{label}\n", encoding="utf-8")
+        for path in (note, *add):
+            text = f"{label}\n" if not path.endswith(".py") else f"LABEL = {label!r}\n"
+            _ = (self.hand / path).write_text(text, encoding="utf-8")
         for path in drop:
             (self.hand / path).unlink()
         _ = self.hand_git("add", "-A")
@@ -344,6 +376,64 @@ def _too_small_or_unsendable_runs_whole(walk: Walk) -> None:
     assert (line, calls) == ("green", [()]), ("parts = 1", line, calls)
 
 
+def _a_change_runs_the_units_it_reaches(walk: Walk) -> None:
+    """Spec 283: with `reach = true` the gate runs the units the branch's files reach: through imports and a helper, a
+    fixture a unit names, a module a unit loads by name; four or more are still spread; a change it cannot follow (a file
+    nothing names, a conftest.py) runs every unit, spread as without reach."""
+    walk.new_main(parts=2, reach=True, files=APP)
+    md, whole = "feature.md", [HERE_UNITS, FAR_UNITS]
+    cases: list[tuple[str, str, list[tuple[str, ...]]]] = [
+        (
+            "util, imported by core",
+            walk.merge("util", add=["src/app/util.py"], note=md),
+            [("tests/unit_0.py", "tests/unit_2.py")],
+        ),
+        (
+            "other through a helper, and a unit",
+            walk.merge("other", add=["src/app/other.py", "tests/unit_5.py"], note=md),
+            [("tests/unit_1.py", "tests/unit_5.py")],
+        ),
+        (
+            "four units, spread: part 1 runs here when no box takes it",
+            walk.merge(
+                "four",
+                add=["src/app/core.py", "tests/helper.py", "tests/unit_6.py"],
+                note=md,
+            ),
+            [
+                ("tests/unit_0.py", "tests/unit_2.py"),
+                ("tests/unit_1.py", "tests/unit_6.py"),
+            ],
+        ),
+        (
+            "a fixture named by a unit, a module loaded by its name",
+            walk.merge(
+                "named", add=["tests/data/rows.json", "src/app/greet.py"], note=md
+            ),
+            [("tests/unit_3.py", "tests/unit_4.py")],
+        ),
+        (
+            "a file nothing names",
+            walk.merge("text", add=["src/app/core.py"]),
+            whole,
+        ),
+        (
+            "a module no unit reaches",
+            walk.merge("lone", add=["src/app/lone.py"], note=md),
+            whole,
+        ),
+        (
+            "a conftest.py",
+            walk.merge("conf", add=["tests/conftest.py"], note=md),
+            whole,
+        ),
+    ]
+    for what, merge, wanted in cases:
+        walk.stale_done(CLAIM)
+        line, calls, _ = walk.run(merge, lambda _: "green", times=(0.5, LONG))
+        assert (line, calls) == ("green", wanted), (what, line, calls)
+
+
 def test_the_gate_spreads_its_units_and_joins_one_line(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -360,3 +450,4 @@ def test_the_gate_spreads_its_units_and_joins_one_line(
     _with_no_box_both_halves_run_here(walk, merge)
     _far_lines_join_into_one(walk, merge)
     _too_small_or_unsendable_runs_whole(walk)
+    _a_change_runs_the_units_it_reaches(walk)

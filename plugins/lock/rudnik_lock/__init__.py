@@ -13,12 +13,13 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from rudnik import build, cli, conf, creds, gate, loop, order, project, role, spec
 from rudnik.verbs import retry
 
 NOT_LOCKED = "its tests are not locked yet"
+UNPROVED = "the lock has not proved its check yet"
 LOCK = "refs/rudnik/lock/"
 LOCKING = "refs/rudnik/locking/"
 CLAIM_SECONDS = 60 * 60
@@ -27,6 +28,15 @@ FILE_CAP_BYTES = 256 * 1024
 REFUSALS_TO_STOP = 3
 REFUSED = "refused"
 PROBE = "def test_rudnik_lock_probe():\n    pass\n"
+# A probe that fails, at a path of its own beside the spec's first test path: a check that runs it green runs no file
+# named alone, so a lock would prove nothing, and the lock steps aside for the project while its check is that one.
+FAILING = "def test_rudnik_lock_probe():\n    assert False\n"
+FAILING_NAME = "test_rudnik_lock_probe.py"
+PROBED = "probed"
+ASIDE = "aside"
+STEPS_ASIDE = (
+    "the lock steps aside: the check runs no test file that RUDNIK_ONLY names alone"
+)
 OUT_OF_TIME = "red out of time"
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -42,33 +52,56 @@ class _Refusal(Exception):
     """The writer's tests are refused, for the line it carries."""
 
 
+class _Aside(Exception):
+    """The project's check ran a failing probe it was named alone green: no lock can be proved."""
+
+
 def hold(name: str, each: str) -> str | None:
-    """Why a spec with a test path may not be taken yet; None when it has no test path or a valid lock."""
+    """Why a spec with a test path may not be taken yet; None when it has no test path, the lock steps aside, or its
+    lock is valid for a check the lock has proved."""
     text = _tested(name, each)
-    return None if text is None else _held(name, each, text, _locks(name))
+    if text is None or _aside(name):
+        return None
+    held = _held(name, each, text, _locks(name))
+    return UNPROVED if held is None and _probed(name) is None else held
 
 
 def start(name: str, each: str) -> str | None:
     """The lock's ref while it is valid: the build starts from the locked tests."""
     text = _tested(name, each)
-    valid = text is not None and _valid(name, _locks(name).get(each), text)
+    valid = (
+        text is not None
+        and not _aside(name)
+        and _valid(name, _locks(name).get(each), text)
+    )
     return f"{LOCK}{each}" if valid else None
 
 
 def tick(name: str) -> None:
-    """Lock at most one spec: the first ready one held for want of a lock whose ## Depends on have all landed."""
+    """Lock at most one spec: the first ready one held for want of a lock whose ## Depends on have all landed. A check
+    not proved yet while a ready spec's lock stands is proved first: no writer is asked for a locked spec."""
+    if _aside(name):
+        return
     lines = order.read(project.main(name)).specs()
     locks = _locks(name)
     for each, words in lines.items():
         text = _tested(name, each) if words == ["ready"] else None
-        if text is None or _held(name, each, text, locks) != NOT_LOCKED:
+        if text is None:
             continue
-        if all(lines.get(dep, [""])[0] == "landed" for dep in spec.depends(text)):
-            try:
+        reprove = _probed(name) is None and _valid(name, locks.get(each), text)
+        if not reprove and (
+            _held(name, each, text, locks) != NOT_LOCKED
+            or any(lines.get(dep, [""])[0] != "landed" for dep in spec.depends(text))
+        ):
+            continue
+        try:
+            if reprove:
+                _reprove(name, each, text)
+            else:
                 _lock(name, each, text, locks.get(each))
-            except _Wait as why:
-                _say(name, f"lock {each} waits: {why}")
-            return
+        except _Wait as why:
+            _say(name, f"lock {each} waits: {why}")
+        return
 
 
 def main(args: list[str]) -> int:
@@ -79,6 +112,9 @@ def main(args: list[str]) -> int:
         (_folder(name, each) / REFUSED).unlink(missing_ok=True)
         return 0
     for name in project.projects():
+        if _aside(name):
+            print(f"{name}: {STEPS_ASIDE}")
+            continue
         locks = _locks(name)
         for each, words in order.read(project.main(name)).specs().items():
             text = _tested(name, each)
@@ -111,6 +147,31 @@ def _tested(name: str, each: str) -> str | None:
 def _test_paths(text: str) -> list[str]:
     # spec 98 names the core's own rule for a test path
     return [path for path in spec.files(text) if build._is_test(path)]  # pyright: ignore[reportPrivateUsage]
+
+
+def _probed(name: str) -> str | None:
+    """What the failing probe proved of the project's check as it is now (ASIDE or "runs"); None when not yet proved."""
+    path = conf.state_dir() / name / "lock" / PROBED
+    if not path.is_file():
+        return None
+    said, _, check = path.read_text(encoding="utf-8").partition("\n")
+    return said if check == str(project.settings(name)["check"]) else None
+
+
+def _aside(name: str) -> bool:
+    return _probed(name) == ASIDE
+
+
+def _prove(name: str, clone: Path, main_commit: str, paths: list[str]) -> None:
+    """Once for each check: a failing probe beside the first test path, the check named it alone; green is _Aside."""
+    path = (PurePosixPath(paths[0]).parent / FAILING_NAME).as_posix()
+    probe = _probe(name, clone, main_commit, path, FAILING)
+    said = ASIDE if _green(name, clone, probe, main_commit, path) else "runs"
+    _ = _run(name, clone, "checkout", "-q", "--detach", main_commit)
+    check = str(project.settings(name)["check"])
+    conf.write_atomic(conf.state_dir() / name / "lock" / PROBED, f"{said}\n{check}")
+    if said == ASIDE:
+        raise _Aside(STEPS_ASIDE)
 
 
 def _folder(name: str, each: str) -> Path:
@@ -177,6 +238,10 @@ def _lock(name: str, each: str, text: str, old: str | None) -> None:
             if _push(name, clone, lease, drop):
                 _refuse(name, each, str(why))
             return
+        except _Aside as why:
+            _ = _push(name, clone, lease, drop)
+            _unlocked(name, each, why)
+            return
         except Exception:
             _ = _push(name, clone, lease, drop)
             raise
@@ -188,6 +253,25 @@ def _lock(name: str, each: str, text: str, old: str | None) -> None:
     finally:
         for scratch in (clone, folder / "tree"):
             shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _reprove(name: str, each: str, text: str) -> None:
+    """Prove the project's check, as it is now, with the paths of a spec whose lock stands; no claim, no writer."""
+    folder = _folder(name, each)
+    folder.mkdir(parents=True, exist_ok=True)
+    main_commit = _run(name, project.main(name), "rev-parse", "origin/main")
+    clone = folder / "clone"
+    try:
+        _clone(name, main_commit, clone)
+        _prove(name, clone, main_commit, _test_paths(text))
+    except _Aside as why:
+        _unlocked(name, each, why)
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+
+
+def _unlocked(name: str, each: str, why: _Aside) -> None:
+    _say(name, f"{why}; {each} builds unlocked, as every spec of it will")
 
 
 def _claim(name: str, each: str, clone: Path) -> str | None:
@@ -212,6 +296,8 @@ def _claim(name: str, each: str, clone: Path) -> str | None:
 def _written(name: str, each: str, text: str, main_commit: str, clone: Path) -> str:
     """The lock commit of the writer's tests, each proved red alone on main; _Refusal or _Wait otherwise."""
     folder, paths = _folder(name, each), _test_paths(text)
+    if _probed(name) is None:
+        _prove(name, clone, main_commit, paths)
     tree = folder / "tree"
     _clone(name, main_commit, tree)
     (folder / "homes").mkdir(mode=0o700, exist_ok=True)
@@ -425,10 +511,12 @@ def _defaults(args: ast.arguments) -> list[ast.AST]:
     return [*args.defaults, *(each for each in args.kw_defaults if each is not None)]
 
 
-def _probe(name: str, clone: Path, main_commit: str, path: str) -> str:
-    """A commit on main, never pushed, that adds only path, holding a test that passes."""
+def _probe(
+    name: str, clone: Path, main_commit: str, path: str, text: str = PROBE
+) -> str:
+    """A commit on main, never pushed, that adds only path, holding a test that passes (or text)."""
     _ = _run(name, clone, "checkout", "-q", "--detach", main_commit)
-    _place(clone, path, PROBE.encode("utf-8"))
+    _place(clone, path, text.encode("utf-8"))
     return _commit(name, clone, [path], f"probe {path}")
 
 

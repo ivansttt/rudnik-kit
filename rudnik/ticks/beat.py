@@ -1,7 +1,7 @@
 """Once a tick, after the takes: beat while this home holds a feature, and free the claims whose box went silent (spec 033).
 
 A home beats to `refs/rudnik/beat/<box>-<id>` alone, the id made once in its state folder, so two boxes that share
-a hostname never write one ref. Silence is judged claim by claim; since 19 Nov 2026 a claim no beat names is
+a hostname never write one ref. Silence is judged claim by claim; a claim no beat names is
 freed once this home first saw it unnamed five minutes ago, its first sightings kept in `unnamed.json`."""
 
 import json

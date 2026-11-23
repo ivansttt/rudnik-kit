@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -470,3 +471,257 @@ def test_a_seat_with_no_version_or_no_line_is_refused(
     text = image.containerfile(seats.found(env))
     assert "pip install mine-cli==3.4.5" in text, text
     assert CLAUDE_LINE in text and CODEX_LINE in text, text
+
+
+# Spec 276: what a project's package.json or .nvmrc says, and the sed that names Node's tarball for Debian's arch.
+NODE_22 = json.dumps({"engines": {"node": ">=22.11 <23"}})
+NODE_24 = json.dumps({"engines": {"node": "^24.2"}})
+NODE_SED = "sed 's/amd64/x64/;s/armhf/armv7l/;s/ppc64el/ppc64le/'"
+NPM_TEST = 'check = "npm test"\n'
+
+# A runtime whose every build fails: it notes the build's argv in tries and hands any other call to the fake runtime.
+FAILING_RUNTIME = r"""#!{python}
+import os, sys
+if "build" in sys.argv[1:]:
+    with open({tries!r}, "a") as tries:
+        tries.write(" ".join(sys.argv[1:]) + "\n")
+    print("STEP 1/1: failed by the fake runtime")
+    sys.exit(1)
+os.execv({real!r}, [{real!r}, *sys.argv[1:]])
+"""
+
+
+def _commit(clone: Path, path: str, text: str, env: dict[str, str]) -> None:
+    """Commit path holding text in clone and push it to its remote's main."""
+    _ = (clone / path).write_text(text, encoding="utf-8")
+    for args in (
+        ["add", path],
+        ["commit", "-q", "-m", f"{path} moves"],
+        ["push", "-q", "origin", "HEAD:main"],
+    ):
+        _ = subprocess.run(
+            ["git", "-C", str(clone), *args], env=env, check=True, capture_output=True
+        )
+
+
+def test_a_node_project_runs_the_node_it_asks_for(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    env, bin_dir, runtime = box(
+        tmp_path, monkeypatch, {"CLAUDE_CODE_OAUTH_TOKEN": CLAUDE_TOKEN}
+    )
+    walk.fake_cli(bin_dir, "claude", "2.1.0 (Claude Code)")
+    seats = importlib.import_module("rudnik.seats")
+    conf = importlib.import_module("rudnik.conf")
+    cli = importlib.import_module("rudnik.cli")
+    image = importlib.import_module("rudnik.image")
+    tag = image.ensure()
+    limited = conf.found()
+    limited["limits"] = {"gate": {"mem_gb": 2, "cpus": 1}}
+    conf.write_found(limited)
+
+    # Four projects cloned under the state folder: c asks by engines.node, d by .nvmrc, e names no number, f nothing.
+    assert GIT is not None
+    (bin_dir / "git").symlink_to(GIT)
+    sandbox = importlib.import_module("rudnik.sandbox")
+    project = importlib.import_module("rudnik.project")
+    asks = {
+        "c": {"package.json": NODE_22},
+        "d": {".nvmrc": "v24.1.0\n"},
+        "e": {"package.json": json.dumps({"engines": {"node": "lts/*"}})},
+        "f": {},
+    }
+    trees: dict[str, Path] = {}
+    for name, files in asks.items():
+        origin = kit.remote(
+            tmp_path / f"remote-{name}", {".rudnik.toml": NPM_TEST, **files}
+        )
+        _ = kit.clone(origin, project.main(name), env)
+        trees[name] = conf.state_dir() / name / "features" / "one"
+        trees[name].mkdir(parents=True)
+    assert [sandbox.node_of(n) for n in "cdef"] == ["22", "24", None, None]
+
+    # `rudnik image c` prints the default base, the distribution's Node and then the newest 22.x from nodejs.org, its
+    # sum checked; it records c's image under c alone, and c's sandbox runs it.
+    c_tag = image.tag(image.containerfile(seats.found(env), None, "22"))
+    assert c_tag != tag
+    _ = capsys.readouterr()
+    assert cli.main(["image", "c"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("FROM debian:stable-slim\n"), out
+    for word in ("https://nodejs.org/dist/latest-v22.x", "sha256sum -c", NODE_SED):
+        assert word in out, (word, out)
+    assert out.index("nodejs npm") < out.index("latest-v22.x"), out
+    assert conf.found()["images"] == {"c": {"node": "22", "tag": c_tag}}, conf.found()
+    assert conf.found()["image"] == tag, conf.found()
+    line_c = sandbox.command(["true"], trees["c"], "gate")
+    assert c_tag in line_c and tag not in line_c, line_c
+
+    # d has no image yet: its sandbox is refused naming its Node and the command; for_project builds it once.
+    with pytest.raises(cli.Refused) as refused:
+        _ = sandbox.command(["true"], trees["d"], "gate")
+    for word in ("with Node 24", "rudnik image d"):
+        assert word in str(refused.value), (word, str(refused.value))
+    before = len(builds(runtime))
+    image.for_project("d")
+    image.for_project("d")
+    assert len(builds(runtime)) == before + 1, calls(runtime)
+    d_tag = conf.found()["images"]["d"]["tag"]
+    assert conf.found()["images"]["d"] == {"node": "24", "tag": d_tag}, conf.found()
+    assert d_tag not in (tag, c_tag), d_tag
+    assert any(d_tag in arg for arg in builds(runtime)[-1]), builds(runtime)
+    line_d = sandbox.command(["true"], trees["d"], "gate")
+    assert d_tag in line_d and tag not in line_d, line_d
+
+    # e and f name no Node: nothing is built or recorded for them, and they run the default.
+    before = len(builds(runtime))
+    image.for_project("e")
+    image.for_project("f")
+    assert len(builds(runtime)) == before, calls(runtime)
+    assert sorted(conf.found()["images"]) == ["c", "d"], conf.found()
+    for name in "ef":
+        line = sandbox.command(["true"], trees[name], "gate")
+        assert tag in line and c_tag not in line and d_tag not in line, line
+
+    # c's main moves to Node 24: its sandbox is refused until for_project records d's image, the same text built.
+    _commit(project.main("c"), "package.json", NODE_24, env)
+    project.fetch("c")
+    with pytest.raises(cli.Refused) as refused:
+        _ = sandbox.command(["true"], trees["c"], "gate")
+    assert "with Node 24" in str(refused.value), str(refused.value)
+    before = len(builds(runtime))
+    image.for_project("c")
+    assert conf.found()["images"]["c"] == {"node": "24", "tag": d_tag}, conf.found()
+    assert len(builds(runtime)) == before, calls(runtime)
+    line_c = sandbox.command(["true"], trees["c"], "gate")
+    assert d_tag in line_c and c_tag not in line_c, line_c
+
+    # Every build exited 0, so each removed its own log; the one shared log is never written.
+    assert sorted(conf.state_dir().glob("image-build-*.log")) == []
+    assert not (conf.state_dir() / "image-build.log").exists()
+
+
+def test_a_step_builds_its_projects_image_from_the_main_it_fetched(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env, bin_dir, runtime = box(
+        tmp_path, monkeypatch, {"CLAUDE_CODE_OAUTH_TOKEN": CLAUDE_TOKEN}
+    )
+    walk.fake_cli(bin_dir, "claude", "2.1.0 (Claude Code)")
+    seats = importlib.import_module("rudnik.seats")
+    conf = importlib.import_module("rudnik.conf")
+    cli = importlib.import_module("rudnik.cli")
+    image = importlib.import_module("rudnik.image")
+    tag = image.ensure()
+    limited = conf.found()
+    limited["limits"] = {"gate": {"mem_gb": 2, "cpus": 1}}
+    conf.write_found(limited)
+
+    # Project c asks for Node 22 at main and has a feature at the gated step.
+    assert GIT is not None
+    (bin_dir / "git").symlink_to(GIT)
+    sandbox = importlib.import_module("rudnik.sandbox")
+    project = importlib.import_module("rudnik.project")
+    feature = importlib.import_module("rudnik.feature")
+    loop = importlib.import_module("rudnik.loop")
+    step = importlib.import_module("rudnik.verbs.step")
+    origin = kit.remote(
+        tmp_path / "remote-c", {".rudnik.toml": NPM_TEST, "package.json": NODE_22}
+    )
+    _ = kit.clone(origin, project.main("c"), env)
+    spec = "001-one"
+    f = feature.Feature("c", spec)
+    f.work.mkdir(parents=True)
+    f.tree.mkdir(parents=True)
+    result = f.work / loop.RESULT
+
+    def at(name: str) -> None:
+        (f.work / feature.STATUS).write_text(
+            json.dumps({"step": name}) + "\n", encoding="utf-8"
+        )
+        result.unlink(missing_ok=True)
+
+    # Each step's own work is a stand-in that notes it ran and what the gate's sandbox would run then.
+    ran: list[str] = []
+    lines: list[str] = []
+
+    def stand_in(name: str) -> Callable[[object], str]:
+        def run(_: object) -> str:
+            ran.append(name)
+            if name != "landing":
+                lines.append(sandbox.command(["true"], f.tree, "gate"))
+            return f"{name} ran"
+
+        return run
+
+    for name in ("building", "gated", "landing"):
+        monkeypatch.setitem(step.STEPS, name, stand_in(name))
+
+    # Another clone moves c's main to Node 24; this clone has not fetched it, so the step's own fetch must bring it.
+    _commit(
+        kit.clone(origin, tmp_path / "elsewhere", env), "package.json", NODE_24, env
+    )
+    assert project.show("c", "package.json") == NODE_22
+    node_24 = image.tag(image.containerfile(seats.found(env), None, "24"))
+
+    # Every build fails: the gated step answers `raised`, the building step `failed`, each naming the build's own log
+    # in the state folder, and neither step's work runs.
+    real = bin_dir / "podman.real"
+    _ = (bin_dir / "podman").rename(real)
+    tries = tmp_path / "tries"
+    failing = bin_dir / "podman"
+    _ = failing.write_text(
+        FAILING_RUNTIME.format(python=sys.executable, tries=str(tries), real=str(real)),
+        encoding="utf-8",
+    )
+    failing.chmod(0o755)
+    logs: set[Path] = set()
+    for name, word in (("gated", "raised"), ("building", "failed")):
+        at(name)
+        assert cli.main(["step", "c", spec]) == 0
+        answer = result.read_text(encoding="utf-8").strip()
+        assert answer.startswith(f"{word} building {node_24} failed"), answer
+        named = re.search(r"the log is (\S+)$", answer)
+        assert named is not None, answer
+        log = Path(named[1])
+        assert log.parent == conf.state_dir() and log.is_file(), answer
+        assert log.name.startswith("image-build-") and log.suffix == ".log", answer
+        assert "failed by the fake runtime" in log.read_text(encoding="utf-8")
+        logs.add(log)
+        assert ran == [], ran
+    assert len(tries.read_text(encoding="utf-8").splitlines()) == 2
+    assert "images" not in conf.found(), conf.found()
+
+    # The landing runs no sandbox: it neither fetches nor builds, so it lands with the remote out of reach.
+    aside = tmp_path / "remote-aside"
+    _ = origin.rename(aside)
+    at("landing")
+    assert cli.main(["step", "c", spec]) == 0
+    assert result.read_text(encoding="utf-8") == "landing ran\n"
+    assert ran == ["landing"], ran
+    assert len(tries.read_text(encoding="utf-8").splitlines()) == 2
+
+    # A refused fetch is no failed build: it raises out of the step, which answers nothing and runs nothing.
+    at("gated")
+    assert cli.main(["step", "c", spec]) == cli.EXIT_REFUSED
+    assert not result.exists()
+    assert ran == ["landing"], ran
+    _ = aside.rename(origin)
+
+    # The runtime builds again: the gated step builds Node 24's image and records it before its work, whose
+    # sandbox runs it. The failed builds' log was left; the build that exits 0, of the same tag in this same
+    # process, writes that log again and removes it.
+    assert set(conf.state_dir().glob("image-build-*.log")) == logs
+    _ = real.replace(bin_dir / "podman")
+    at("gated")
+    assert cli.main(["step", "c", spec]) == 0
+    assert result.read_text(encoding="utf-8") == "gated ran\n"
+    assert ran == ["landing", "gated"], ran
+    assert conf.found()["images"] == {"c": {"node": "24", "tag": node_24}}, conf.found()
+    assert len(lines) == 1 and node_24 in lines[0] and tag not in lines[0], lines
+    built = builds(runtime)
+    assert len(built) == 2 and any(node_24 in arg for arg in built[1]), built
+    assert sorted(conf.state_dir().glob("image-build-*.log")) == []

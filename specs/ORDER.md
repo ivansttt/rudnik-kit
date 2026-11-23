@@ -1,4 +1,5 @@
-next 218
+next 294
+261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
 136-doctor-says-what-the-sandbox-said-when-its-proof-fails withdrawn (its wrong look is fixed by 142, the image step preparing the sandbox once; 17 Nov 2026)
@@ -217,3 +218,77 @@ next 218
 215-215-main-ruff-and-privacy-clean landed 63fd03864f2b
 216-the-tools-budget-is-pinned-once withdrawn
 217-216a-the-tools-budget-is-pinned-once landed 81300ae77af4
+220-public-files-carry-no-private-kit-wording landed ace61444a6b2
+219-a-joined-box-is-told-each-plug-ins-settings landed c5c88f964afc
+221-a-blocked-build-goes-to-the-planner-once withdrawn
+223-the-board-page-retries-and-stops-a-feature withdrawn
+224-the-service-keeps-the-board-running landed 05e721bb7b58
+226-doctor-names-the-reboot-a-kernel-upgrade-needs landed 3ad94a2c1558
+227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails landed f46ad148782f
+218-a-plan-line-is-cut-once-however-the-tick-falls landed 28742d098537
+225-rudnik-add-installs-a-skill-that-writes-and-pushes-specs landed 04a42ed71d88
+228-board-page-retries-and-stops-by-token landed 2c9b2f1d78b7
+229-the-planner-mends-a-blocked-build-once landed 1333d571d6ed
+230-status-names-a-project-add-did-not-finish landed ecad817c6679
+231-add-with-no-answer-is-refused-and-names-yes withdrawn
+232-sweep-ends-a-client-on-a-python-without-pidfd landed 51e200db674b
+233-the-real-kits-vendors-name-their-hosts landed d42f84bc8051
+234-234-add-with-no-answer-is-refused landed 121f66338301
+235-235-readme-names-add-yes-and-its-checks landed 480d34ba910c
+236-232-review-left withdrawn
+237-237-sweep-watch-sleeps-inside-its-deadline landed c34efaaac4cc
+238-a-spec-nobody-wants-is-withdrawn landed effd9a2cce0e
+239-remove-takes-a-project-off-this-box landed ed796a0be6ed
+240-the-board-page-answers-the-planners-question landed d2478929173a
+241-a-calls-proxy-resolves-outside-names-on-new-podman landed ff15796648f8
+242-a-rehearsal-counts-a-codex-login-only-when-the-kit-would-use-it landed 1e67832b79ee
+243-the-pair-rehearsals-specs-say-exactly-what-to-write landed 6fd4c59d7243
+244-rudnik-add-installs-a-plan-skill landed 3b1db05d2f64
+245-note-tells-a-building-feature-and-reject-sends-a-landing-back landed 6a5954235c7c
+246-a-third-round-goes-to-the-planner-once withdrawn (rewritten as 265: its branch went green and reviewed, then lost two landings to main moving under the budget file and reached 3 builds; 265 is its final code with a grant file of its own after 262)
+247-a-held-project-and-a-paused-box-take-nothing-new withdrawn (rewritten as 259: its branch went green and reviewed clean, then lost three landings to the budget file's merge as main moved; the board card goes to 260)
+248-an-announcement-brings-no-removed-project-back landed c2fdc44e86ac
+249-a-model-server-is-a-family-of-its-own landed 1ad11057f15b
+250-rudnik-push-lands-a-hand-commit-through-the-gate landed 00bc51b489be
+262-a-specs-line-grant-is-a-file-of-its-own landed c5509b78d34d
+251-the-last-rounds-findings-land-as-a-spec-of-their-own landed 50095c36107c
+252-a-node-project-runs-the-node-it-asks-for withdrawn (its review's one finding fixed, the branch lost its landing to the budget file's merge and reached 3 builds; rewritten as 276 with its grant a file of its own after 262)
+253-gemini-cli-is-a-seat-of-its-own-family landed 091bb5550197
+254-a-fresh-checkout-is-ruff-clean-whatever-ruff-formats-in-markdown landed 0f06c473c313
+255-a-spec-stopped-three-times-is-split-by-the-planner landed 49d594d2d4a4
+256-the-board-page-notes-withdraws-and-rejects landed 6fb9752ed55f
+257-the-board-page-is-a-web-app-a-phone-keeps landed db359beea611
+258-a-stop-the-box-knows-a-fix-for-is-fixed-at-once withdrawn (it depended on 246, now rewritten as 265; specced again once 265 lands)
+259-a-held-project-and-a-paused-box-take-nothing-new-again landed 37259b36372a
+260-a-paused-box-says-so-on-its-board-card landed 17ae8573c338
+263-the-board-says-which-box-is-unfit landed 46bf2d438a32
+264-a-spec-is-read-by-another-family-before-its-build landed fddb8343a515
+265-a-third-round-goes-to-the-planner-once-again landed 5799f779a5ca
+266-the-lock-steps-aside-for-a-check-that-runs-no-named-file-alone landed 77afdc73e84e
+267-a-broken-npm-cache-is-rebuilt-at-once landed 96dcdecb715f
+268-the-readme-gets-pmd-from-its-release-zip-and-the-uninstall-leaves-nothing landed 47e1d62d077d
+269-the-board-asks-yours-to-judge landed 7d042a04ca8f
+270-a-disputed-locked-test-is-heard-once landed db42be8b17ee
+271-a-blocking-finding-costs-a-round-only-when-a-third-family-confirms-it landed 3ba11f3e8c1a
+272-doctor-names-an-analyser-this-box-cannot-run landed b62d251dbb6b
+273-one-box-tries-a-release-first-and-the-others-follow-its-card landed 9aa2187f0680
+274-a-red-the-reruns-leave-is-judged-by-another-family landed a051ca54711f
+275-a-kit-that-cannot-start-is-put-back landed d93d8bc4bbe8
+276-a-node-project-runs-the-node-it-asks-for-again landed f25472160970
+278-the-board-page-holds-a-project landed a5b4dde40c24
+277-a-mac-box-is-the-vm-its-containers-run-in landed 8f92fff6a4f3
+279-a-secret-or-a-vulnerable-package-the-branch-added-blocks landed 4a802ec29681
+280-doctor-names-only-the-analysers-a-project-on-this-box-needs landed 599440a58af7
+281-the-settings-plug-in-keeps-claude-the-same-on-each-box landed 11da01feba91
+282-a-features-page-reads-its-ledger landed 789e3cf8a7ca
+283-a-gate-runs-the-units-a-branchs-files-reach landed 4c0dfce1f5e7
+284-a-wsl-box-without-systemd-is-told-its-switch landed 0d6ef3caf1bb
+285-a-third-round-goes-to-the-planner-whenever-a-seat-can-plan landed c7256a9cc1a1
+286-a-spec-is-read-before-its-build-unless-the-user-turns-it-off landed 831ab574e0ab
+287-a-spec-that-names-a-bench-gets-it-measured landed b7cee4e701c5
+288-the-tools-a-box-runs-are-kept-level withdrawn (rewritten as 290: its branch went green and through two fair review findings, then lost its third build when main's spec 278 added the same `+ 10` to the board walk's bound and the merge took both as one; 290 is its final code on main with both terms)
+289-rudnik-service-is-a-launchd-agent-on-a-mac landed 5c5433455a8e
+290-the-tools-a-box-runs-are-kept-level-again landed 4ca24f1acaa1
+291-a-you-box-about-a-page-gets-its-shots-taken landed 9e6b74bd90c0
+292-the-board-shows-the-shots-beside-a-you-box landed 374112d67ee3
+293-release-0-2-0 landed 4eb31c768478

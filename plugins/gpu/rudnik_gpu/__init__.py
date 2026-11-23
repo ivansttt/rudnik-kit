@@ -14,6 +14,8 @@ def hold(project_name: str, spec_name: str) -> str | None:
     needs = _needs(spec.section(text, "Needs")) if text is not None else []
     if isinstance(needs, str):
         return needs
+    # A word with a colon is another plug-in's need, as `bench:<name>` is the bench judge's (spec 287).
+    needs = [word for word in needs if ":" not in word]
     unknown = [word for word in needs if word not in KNOWN]
     if unknown:
         return f"needs {unknown[0]}, which no box is known to have"

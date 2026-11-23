@@ -10,8 +10,10 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from rudnik import cli, conf, creds, feature, order, plancheck, project, role, spec
+from rudnik.ledger import CAPS
 from rudnik.order import Order
 from rudnik.plancheck import MAX_FILES, MAX_LINES, MAX_TESTS, check, named
+from rudnik.stops import rule, whole
 
 # plan.Faulty and review's narrowers stay reachable here.
 Faulty = plancheck.Faulty
@@ -30,6 +32,12 @@ KIT_OPTIONS = ("narrow the line to one feature", "split the line into two lines"
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 GIT_TIMEOUT_SECONDS = 120
 REFUSED_TWICE = 2  # the role asks a faulty answer once more, then fails (spec 010)
+MENDED = "The planner, on the builder's stop: "
+MEND = """A feature stopped; why is below: BLOCKED is the builder's own words, ROUNDS the last of three red checks or
+review findings, NO-COMMIT the last of three builds that left no commit. Read the repository, then answer with one
+JSON object of exactly one key, never both: {"note": "a ruling to go on within the spec"} or {"question": "one
+question only the user can answer"}. Give a note only when the spec settles it or leaves it to the builder; a note
+never weakens, skips or deletes a test."""
 SHAPES = """Answer with exactly one JSON object, of one of two shapes:
 {"specs": [{"id": "a", "slug": "lower-case-words", "needs": ["ids of this answer or names of open specs"], "text": "the spec"}]}
 {"question": "one question for the user", "options": ["2 to 4 answers"]}
@@ -209,7 +217,7 @@ def _ask(name: str, prompt: str, check: role.Check) -> role.Result:
         _git(tree, "fetch", "-q", str(project.main(name)), "refs/remotes/origin/main")
         _git(tree, "checkout", "-q", "--detach", "FETCH_HEAD")
         box = creds.box(tree, "read", homes, "plan")
-        return role.ask("plan", prompt, cwd=tree, check=check, box=box)
+        return role.ask("plan", prompt, cwd=tree, check=check, box=box, sessions={})
 
 
 class _Run:
@@ -338,3 +346,31 @@ def cut(name: str) -> Cut:
         return Cut("lost", str(lost))
     run.commit(run.drop, "plan: release a cut the planner did not answer")
     return Cut(got.state, f"{name}: the planner answered {got.state} {got.why}".strip())
+
+
+def mend(f: feature.Feature, why: str, code: str = "blocked") -> str:
+    """A BLOCKED or a capped turn (stops.MENDS) put to the planner once: `again`, else `<code> <why>` (+ its question)."""
+
+    def faults(answer: dict[str, object]) -> list[str]:
+        said = [answer[key] for key in ("note", "question") if key in answer]
+        one = len(said) == 1 and isinstance(said[0], str) and said[0].strip()
+        return [] if one else ['give exactly one: {"note": ...} or {"question": ...}']
+
+    with f.hold() as status:
+        if code == "blocked" and (
+            "mended" in status or whole(status.get("round")) + 1 >= CAPS["rounds"]
+        ):
+            return f"{code} {why}"
+        status["mended"] = why
+    if (text := project.show(f.project, f"specs/{f.spec}.md")) is None:
+        return f"{code} {why}"
+    try:
+        got = _ask(f.project, f"{MEND}\n\n{code.upper()}: {why}\n\n{text}", faults)
+    except (cli.Refused, subprocess.TimeoutExpired, OSError):
+        return f"{code} {why}"
+    if isinstance(note := (answer := got.answer or {}).get("note"), str):
+        with f.hold() as status:
+            rule(status, MENDED + note)
+        return "again"
+    asks = answer.get("question")
+    return f"{code} {why}" + (f" (the planner asks: {asks})" if asks else "")

@@ -1,0 +1,14 @@
+records d2526eb8edc4179bc7796a70038e3cf8bc3f5a2c
+tests/test_add.py  its record names tests/test_module_budget.py
+tests/test_alerts_stop.py  its record names rudnik/sweep.py
+tests/test_beat.py  its record names rudnik/sweep.py
+tests/test_demo.py  its record names specs/232-sweep-ends-a-client-on-a-python-without-pidfd.md
+tests/test_doctor.py  its record names tests/test_module_budget.py
+tests/test_doctor_misses.py  its record names tests/test_module_budget.py
+tests/test_gate.py  its record names rudnik/sweep.py
+tests/test_lock_freeze.py  its record names rudnik/sweep.py
+tests/test_loop.py  its record names rudnik/sweep.py
+tests/test_module_budget.py  the spec names it
+tests/test_plugins_skipped.py  its record names rudnik/sweep.py
+tests/test_privacy.py  its record names tests/test_module_budget.py
+tests/test_rehearse.py  its record names rudnik/sweep.py

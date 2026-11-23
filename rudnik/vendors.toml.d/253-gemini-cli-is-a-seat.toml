@@ -1,0 +1,24 @@
+# Gemini CLI with a Google login (spec 253): the prompt on stdin runs it headless; `--skip-trust` trusts the sandbox's folder.
+# GOOGLE_GENAI_USE_GCA chooses the Google login, which a headless call cannot choose itself. `hosts` are Code Assist,
+# Google's token and user-info hosts; its usage statistics host (play.googleapis.com) is left out, so the proxy refuses it.
+
+[gemini]
+family = "google"
+writes = true
+metered = false
+command = ["gemini", "--yolo", "--skip-trust", "--model", "{model}"]
+install = "npm install -g @google/gemini-cli@{version}"
+env = { GOOGLE_GENAI_USE_GCA = "true" }
+hosts = ["cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com"]
+models = { build = "gemini-3.8-flash", review = "gemini-3.8-flash", plan = "gemini-3.8-flash" }
+session = { start = ["--session-id", "{id}"], resume = ["--resume", "{id}"] }
+throttle = '(?i)rate.?limit|\b429\b|RESOURCE_EXHAUSTED|overloaded|\b503\b'
+quota = '(?i)quota exceeded|quota reached|exhausted your (daily )?quota|QUOTA_EXCEEDED'
+logged_out = '(?i)manual authorization is required|please set an auth method|invalid_grant|UNAUTHENTICATED|\b401\b'
+refused = '(?i)model not found|unknown model|not (supported|available) (for|on)|refused to'
+
+[gemini.login]
+kind = "file"
+path = "~/.gemini/oauth_creds.json"
+holds = ["access_token", "refresh_token"]
+make = "gemini"

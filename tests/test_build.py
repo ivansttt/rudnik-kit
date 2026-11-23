@@ -255,7 +255,8 @@ def _settle(config: str, *wanted: str) -> dict[str, seats.Seat]:
     conf.write_atomic(conf.mine_path(), config)
     found = seats.found()
     assert set(wanted) <= set(found), found
-    off = "".join(
+    # No spec read (spec 264): a round's calls are the build's and the review's alone.
+    off = "\n[review]\nspec = false\n" + "".join(
         f"\n[seats.{name}]\nuse = false\n" for name in sorted(set(found) - set(wanted))
     )
     conf.write_atomic(conf.mine_path(), config + off)

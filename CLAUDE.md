@@ -17,6 +17,7 @@ Rudnik: a seat-aware runtime that turns a plan into landed features with the mod
 - Diff: git diff --stat, then git diff -U0 -- PATH. Big folder: ls DIR | head -40.
 - Change text with the Edit tool. Use a python heredoc only for a bulk edit.
 - Wait for a long job in one call: until [ -e FILE ]; do sleep 5; done. Do not poll with sleep 120 and tail.
+- Lines a change adds under rudnik/ or tools/ (counted after `just fmt`) are granted by a file of its own, `tests/grants/<spec>.txt`, one line `rudnik +<n> <why>` or `tools +<n> <why>`, unless the spec says otherwise; never `RUDNIK_LINES_BEFORE_143` or the tools bound, which every spec would edit at once.
 
 ## The gate
 Your sandbox is not the gate (builders once blocked on suites that also failed on
@@ -43,4 +44,4 @@ the failure in front of you.
 You do not run the review. It runs on the host, outside this container, by a
 different vendor, against a prompt you cannot see or change.
 
-Do not push. Do not merge anything yourself, except `git merge origin/main` when your fix notes tell you to (the fleet asks for exactly that when main conflicts).
+Do not push. Do not merge anything yourself, except `git merge origin/main` when your fix notes tell you to (the kit asks for exactly that when main conflicts).

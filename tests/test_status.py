@@ -287,6 +287,26 @@ def test_status_puts_the_users_stops_first_and_explains_every_wait(
     assert f"rudnik retry {MINE}/{HALT}" in both, both
     assert f"rudnik retry {HALT}" not in both, both
 
+    # A project `rudnik add` did not finish (spec 230): its clone is held, its main has no specs/ORDER.md. The board
+    # still shows every other project, and the unset one's line names the command that finishes it.
+    remote = kit.remote(
+        tmp_path / "unset",
+        {".rudnik.toml": 'check = "just check"\n', "justfile": "check:\n    echo ok\n"},
+    )
+    _ = kit.clone(remote, conf.state_dir() / "unset" / "main", env)
+    board = _status(capsys)
+    said = "\n".join(board)
+    unset = [line for line in board if line.startswith("unset: not set up:")]
+    assert len(unset) == 1, said
+    assert all(
+        word in unset[0] for word in ("specs/ORDER.md", "--yes", "says what main needs")
+    ), unset[0]
+    assert str(remote) not in said, said
+    assert f"rudnik retry {MINE}/{HALT}" in said, said
+    assert [line for line in board if line.startswith(f"{OTHER}: ")], said
+    mine = _status(capsys, MINE)
+    assert not [line for line in mine if line.startswith("unset:")], "\n".join(mine)
+
     # One family left: before anything else, nothing can land, and the cheapest second family to add.
     (tmp_path / "bin" / "codex").unlink()
     codex_login.unlink()

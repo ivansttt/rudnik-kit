@@ -1,0 +1,13 @@
+records 9a77c2fabb8129be264ec728e87d97588aa4c8cb
+tests/test_add.py  its record names tests/test_sandbox_sweep.py
+tests/test_alerts_stop.py  its record names rudnik/sweep.py
+tests/test_beat.py  its record names rudnik/sweep.py
+tests/test_demo.py  its record names specs/237-237-sweep-watch-sleeps-inside-its-deadline.md
+tests/test_doctor.py  its record names rudnik/sweep.py
+tests/test_doctor_misses.py  its record names rudnik/sweep.py
+tests/test_land_edges.py  its record names rudnik/sweep.py
+tests/test_lock_freeze.py  its record names specs/237-237-sweep-watch-sleeps-inside-its-deadline.md
+tests/test_module_budget.py  its record names rudnik/sweep.py
+tests/test_plugins_skipped.py  its record names rudnik/sweep.py
+tests/test_rehearse.py  its record names rudnik/sweep.py
+tests/test_sandbox_sweep.py  the spec names it

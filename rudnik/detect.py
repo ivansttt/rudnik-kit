@@ -25,6 +25,8 @@ CLI_LOGINS = ("file", "token")
 VERSION_SECONDS = 5
 VERSION = re.compile(r"\d+(?:\.\d+)+")
 UNKNOWN_VERSION = "?"
+# A Mac's container VM, as its runtime reports it: cores, then memory in bytes (spec 277).
+MAC_ASK = {"podman": "{{.Host.CPUs}} {{.Host.MemTotal}}", "docker": "{{.NCPU}} {{.MemTotal}}"}  # fmt: skip
 
 
 def _text(root: Path, name: str) -> str:
@@ -117,8 +119,23 @@ def _runtime() -> str:
     return "none"
 
 
+def _mac() -> Table:
+    """A Mac (spec 277): its containers run in the runtime's Linux VM, so its cores and memory are the VM's (podman
+    machine's or Docker Desktop's); with no runtime, the Mac's own."""
+    runtime = _runtime()
+    asked = _answer(RUNTIME_SECONDS, runtime, "info", "--format", MAC_ASK[runtime]) if runtime in MAC_ASK else None  # fmt: skip
+    cores, memory = [*map(_whole, (asked or "").split()), None, None][:2]
+    memory = memory or _whole(_answer(RUNTIME_SECONDS, "sysctl", "-n", "hw.memsize") or "") or 0  # fmt: skip
+    version = (_answer(RUNTIME_SECONDS, "sw_vers", "-productVersion") or "unknown").strip()  # fmt: skip
+    return {"os": "macOS", "version": version, "kernel": platform.release(), "wsl": False, "arch": platform.machine(),
+            "box": socket.gethostname().split(".")[0], "cores": cores or os.cpu_count() or 1,
+            "ram_gb": memory // BYTES_PER_GB, "disk_free_gb": _disk_free_gb(), "gpu": "none", "runtime": runtime}  # fmt: skip
+
+
 def machine(root: str = "/") -> Table:
-    """What the box is, read from the files under root and the tools on PATH."""
+    """What the box is, read from the files under root and the tools on PATH; a Mac's from its own tools (spec 277)."""
+    if platform.system() == "Darwin":
+        return _mac()
     base = Path(root)
     release = _os_release(_text(base, "etc/os-release"))
     version = _text(base, "proc/version")

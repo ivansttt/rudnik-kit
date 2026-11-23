@@ -9,26 +9,23 @@ goes plan, build, gate, review and land with no person in the loop.
 ## What you need
 
 - Linux, git (2.38 or newer), python3 (3.11 or newer), podman or docker.
-- Model accounts of **two families**: one of them a coding CLI that builds (Claude Code or Codex), and any second
-  family to review. A key billed by use is enough for the second, and a review costs cents. With one family nothing
-  lands, by design: a branch is never reviewed by the family that wrote it.
+- Model accounts of **two families**: one of them a coding CLI that builds (Claude Code, Codex or Gemini CLI), and any
+  second family to review. One subscription and a model server on this box (ollama, llama.cpp, vLLM) are enough, and a key billed by use costs cents a review. With one family nothing lands, by design: a branch is never reviewed by the family that wrote it.
 - A Git repository with a test command, and a push to its `main`.
 
 Install what is missing first, before you clone: read `/etc/os-release`, take the line for its `ID` (or its `ID_LIKE`)
-and run it. Following this README includes that sudo command, so do not stop to ask permission for it; sudo itself
-may ask a person for a password, and when already root (`id -u` prints 0) drop `sudo`, which a plain image lacks.
+and run it. Following this README includes that sudo command, so do not stop to ask permission for it; sudo itself may ask a person for a password, and when already root (`id -u` prints 0) drop `sudo`, which a plain image lacks.
 Ubuntu/Debian: `sudo apt update && sudo apt install -y git python3 podman curl ca-certificates`,
 Fedora: `sudo dnf install -y git python3 podman curl`,
-Arch: `sudo pacman -Syu --needed --noconfirm git python podman curl` (Arch's `python` provides `python3`).
-On a headless box `sudo loginctl enable-linger $USER` keeps the loop past logout; the analysers: `ruff` and `shellcheck` by pacman, `pmd` from the AUR, `basedpyright` and `semgrep` by `uv tool install`.
+Arch: `sudo pacman -Syu --needed --noconfirm git python podman curl` (Arch's `python` provides `python3`); if it upgraded the kernel (rudnik doctor says so), reboot before going on.
+On a headless box `sudo loginctl enable-linger $USER` keeps the loop past logout; the analysers: `ruff`, `shellcheck`, `gitleaks` and `osv-scanner` by pacman, `pmd` 7 from its release zip (`pmd-dist-<version>-bin.zip` of github.com/pmd/pmd/releases unzipped, its `bin/pmd` linked into `~/.local/bin`, with `sudo pacman -S --needed --noconfirm jre-openjdk unzip curl`; the AUR's `pmd` fails to build and its `pmd-bin` is PMD 6), `basedpyright` and `semgrep` by `uv tool install`.
 
 Two subscription families are enough, with no metered key: Claude, and ChatGPT through Codex CLI. Reuse
 `CLAUDE_CODE_OAUTH_TOKEN` and `~/.codex/auth.json` when present, without asking the owner for accounts or a login;
 make an absent one as `Seats and families` says, never an account or key for the owner. Before discovery, get uv if
 neither uv nor pipx is installed, Claude Code if it is missing, and Codex CLI if it is missing (no npm or Node, see
 [OpenAI's](https://github.com/openai/codex#installing-and-running-codex-cli)); put their bins on PATH in this shell.
-The `export PATH=...` line holds only for the shell it runs in: an agent whose every command is a new shell puts it in
-front of each one.
+The `export PATH=...` line holds only for the shell it runs in: an agent whose every command is a new shell puts it in front of each one.
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
 curl -fsSL https://claude.ai/install.sh | bash
@@ -64,14 +61,14 @@ does not ask again; the owner opts in with `use = true` under `[seats.<seat>]` i
 `rudnik doctor` proves each added project's remote takes a new branch and, when it does not, names both remedies.
 
 ```sh
-rudnik demo                 # a project whose PLAN.md already holds one open line
-rudnik add <git url>        # or bring your own repository in
-rudnik run                  # then, for the demo or your own: ticks every project every 20 seconds; --once ticks once
+rudnik demo                 # a project whose PLAN.md already holds one open line; rudnik remove <project> takes it off again
+rudnik add <git url>        # or bring your own repository in; --yes with no terminal
+rudnik run                  # then, for the demo or your own: ticks every project every 20 seconds; --once ticks once; rudnik pause <minutes>|--off stops this box taking specs, rudnik hold <project> [why...]|--off every box for one project
 rudnik status               # the board: every spec and every seat
 ```
 
 For your own repository, pull what `rudnik add` and the kit pushed, ask for the feature as an open box in `PLAN.md`
-at its root, and push it: the kit reads only the lines that begin `- [ ] ` on the remote's `main`.
+at its root, and push it: the kit reads only the lines that begin `- [ ] ` on the remote's `main`. add finds the check in a justfile's `check` recipe, an npm `test` script or pytest; for any other, push `.rudnik.toml` holding `check = "<command>"` to main first. A commit of your own code goes to `main` only through the gate: `rudnik push` in your clone gates its `HEAD` merged with `main` and pushes it when green.
 ```sh
 git checkout main && git pull --ff-only origin main
 echo '- [ ] the feature you want, in one sentence' >> PLAN.md
@@ -96,9 +93,10 @@ A seat is one model account. The kit uses exactly one login per vendor, made lik
 | codex | `codex login` (the file `~/.codex/auth.json`) |
 | kimi | an API key from platform.moonshot.ai (in `KIMI_API_KEY`) |
 | deepseek | an API key from platform.deepseek.com (in `DEEPSEEK_API_KEY`) |
+| gemini | `gemini`, signed in with Google (the file `~/.gemini/oauth_creds.json`) |
+| local | a model server, family `local`, that reviews: `url = "http://127.0.0.1:11434/v1" and model = "<name>" under [seats.local] in config.toml`; `rudnik init` finds an ollama that answers |
 
-A token or key goes in the environment or in `~/.config/rudnik/keys.env` (`NAME=value` rows, `chmod 600`). Claude Code
-hides `CLAUDE_CODE_OAUTH_TOKEN` from its commands, so put it in `keys.env`. `rudnik seats` says what each seat lacks.
+A token or key goes in the environment or in `~/.config/rudnik/keys.env` (`NAME=value` rows, `chmod 600`). Claude Code hides `CLAUDE_CODE_OAUTH_TOKEN` from its commands, so put it in `keys.env`. `rudnik seats` says what each seat lacks.
 
 ## What it does to your repository and your accounts
 
@@ -112,14 +110,17 @@ hides `CLAUDE_CODE_OAUTH_TOKEN` from its commands, so put it in `keys.env`. `rud
 
 ## Plug-ins
 Each folder in `plugins/` is a package that adds verbs, ticks or judges; the kit runs without any of them, and `just plugins-md` prints how one hooks in.
-- `plugins/alerts`: one phone message for each stop or planner question only the owner can settle.
-- `plugins/analysers`: static analysers read the branch before the review, and only a finding the branch added blocks.
-- `plugins/board`: each box keeps a card on the project's remote, and `rudnik board` shows the plan, every box and every seat.
-- `plugins/gpu`: a spec whose `## Needs` names a GPU or WSL is taken only by a box that has it; a GPU is an NVIDIA one with a CDI spec or WSL's `/dev/dxg`, never a render node alone.
-- `plugins/lock`: a spec's tests written first by a session of their own, proved red by code and locked on the remote before a build.
-- `plugins/night`: one box runs the whole check on main once a day and keeps the verdict on the remote.
-- `plugins/update`: `rudnik update` proves the kit's newest origin release; the loop switches a proved one.
-- `plugins/workers`: each feature adds its entry points as one fragment in `pyproject.toml.d`.
+| Plug-in | What it adds | Its settings |
+|---|---|---|
+| `plugins/alerts` | One phone message for each stop or planner question only the owner can settle. | `[alerts] url`: `url = "https://ntfy.sh/<topic>"` under `[alerts]` in `config.toml`; `[alerts] token`: `token = "<name>"`, a `keys.env` line sent as a Bearer token. `RUDNIK_NO_ALERTS` mutes it; `rudnik alerts --test` sends one message. |
+| `plugins/analysers` | Static analysers read the branch before the review, and only a finding the branch added blocks. | `[analysers.<tool>]` tables in `config.toml`, laid over the shipped tools.toml. |
+| `plugins/board`, `plugins/looks` | Each box keeps a card on the project's remote, and `rudnik board` shows the plan, every box and every seat. A spec's `**you:**` box that names a page (`/thing at 375px`) gets that page's shots taken in the gate's sandbox by the project's own browser and kept for the owner. | looks: `[looks] command`: `command = "just shots"` under `[looks]` in `.rudnik.toml`, writing PNG files into `.rudnik-looks/`. `rudnik board --port 8787` listens on 127.0.0.1 only: reach it with `ssh -L 8787:127.0.0.1:8787 <box>`. `[seats.<name>] account`: `account = "<label>"` under `[seats.<name>]` in `config.toml` marks seats that share one account. |
+| `plugins/gpu`, `plugins/bench` | A spec whose `## Needs` names a GPU or WSL is taken only by a box that has it; a GPU is an NVIDIA one with a CDI spec or WSL's `/dev/dxg`, never a render node alone. One whose `## Needs` has `- bench:<name>` gets that bench measured on main and on the branch in the gate's sandbox: slower past the threshold blocks, else a note names both medians. | gpu: none; bench: `[bench] command`: `command = "just bench"` and `[bench] threshold`: `threshold = 5` (percent), under `[bench]` in `.rudnik.toml`. |
+| `plugins/lock` | A spec's tests written first by a session of their own, proved red by code and locked on the remote before a build; it steps aside for a project whose check does not run a test file `RUDNIK_ONLY` names alone, and `rudnik lock` says so. | none |
+| `plugins/night` | One box runs the whole check on main once a day and keeps the verdict on the remote. | `[night] at`: `at = "03:00"` (box time) and `[night] blame`: `blame = 8`, under `[night]` in the project's `.rudnik.toml`. |
+| `plugins/settings` | Opt-in: your `~/.claude` (CLAUDE.md, settings.json, skills, agents, commands; never a login) kept the same on each of your boxes from a git repository you name; a line that looks like a token stops it. | `[settings] repo`: `repo = "<git url>"` under `[settings]` in `config.toml`. |
+| `plugins/update` | `rudnik update` proves the kit's newest origin release; the loop switches a proved one. | none |
+| `plugins/workers` | A gate's tests are spread over idle boxes; with reach, a gate runs only the units a branch's files reach by imports and named files (a change it cannot follow runs them all) and the night's whole check finds the rest. | `[workers] units`: `units = "<glob>"` and `[workers] parts`: `parts = 4` and `[workers] reach`: `reach = true`, under `[workers]` in `.rudnik.toml`. |
 ```sh
 uv tool install --force . --with ./plugins/board --with ./plugins/night   # the kit with two plug-ins
 ```
@@ -133,8 +134,8 @@ uv run just check
 
 A stop names its cause and the one command that resumes it; a wait (an account out, the remote down) needs nobody.
 ```sh
-rudnik retry <spec> [note...]   # build a stopped feature again; the note is the ruling
-rudnik stop <spec> [why...]     # stop a feature by hand
+rudnik retry <spec> [note...]   # build a stopped feature again; the note is the ruling; rudnik note <spec> <words...> tells one that builds, rudnik reject <spec> [note...] sends a landed one back
+rudnik stop <spec> [why...]     # stop a feature by hand; rudnik withdraw <spec> [why...] then drops it for good
 rudnik service install          # run as a service past logout and reboot; also: service status, service remove
 rudnik report                   # rudnik-report.md here: numbers and the kit's words only; you send it, never the kit
 ```
@@ -142,11 +143,10 @@ rudnik report                   # rudnik-report.md here: numbers and the kit's w
 It needs uv: it installs the kit with every plug-in of `plugins/`, runs init and doctor, adds each url with `--yes`
 (the proposed `.rudnik.toml` and `specs/ORDER.md` pushed without a prompt), then installs the service, and stops at
 the first step that fails. The remote refuses the second pusher, so two boxes never take the same spec. **Update**:
-`git pull` in the checkout, then the same `./install.sh --yes --join <git url>...`: a project it holds has nothing to
-add. **Uninstall**: if you installed the service,
+`git pull` in the checkout, then the same `./install.sh --yes --join <git url>...`: a project it holds has nothing to add. **Uninstall**: if you installed the service,
 `systemctl --user show -p Environment rudnik.service` prints the `RUDNIK_CONFIG` and `RUDNIK_STATE` it used (if any), then
 `rudnik service remove`; else stop `rudnik run`. End the sandboxes it left: `podman ps -aq --filter label=rudnik.owner |
 xargs -r podman rm -f`. Then `uv tool uninstall rudnik` (or `pipx uninstall rudnik`). Delete `~/.config/rudnik` or
-`$RUDNIK_CONFIG` (it holds your tokens) and `~/.local/state/rudnik` or `$RUDNIK_STATE`, as the service printed them. Last
-the images: `podman images -q --filter reference=rudnik | xargs -r podman image rm`. `docker` works the same for both.
+`$RUDNIK_CONFIG` (it holds your tokens) and `~/.local/state/rudnik` or `$RUDNIK_STATE`, as the service printed them. Then
+the images: `podman images -q --filter reference=rudnik | xargs -r podman image rm`, and the bases they were built from if nothing else uses them: `podman image rm debian:stable-slim` and each `from` a project's `.rudnik.toml` names. Last the mount links, `for d in /tmp /var/tmp $XDG_RUNTIME_DIR $TMPDIR $TEMP $TMP; do rm -rf "$d/rudnik-mounts-$(id -u)"; done` (the kit makes them in the first of those it can write outside its state), and `sudo loginctl disable-linger $USER` if you turned lingering on for the kit. `docker` works the same for both.
 **Licence**: MIT, `Copyright (c) 2026 ivansttt` (see `LICENSE`). No promise of support: as it is, on your own accounts.

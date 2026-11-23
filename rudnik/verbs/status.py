@@ -26,6 +26,8 @@ SHOWN = 3  # ready specs and landed specs shown, each
 DAY_SECONDS = 24 * 60 * 60
 STEP_ROLES = {"building": "build", "gated": "review"}
 COUNTED = ("landed", "building", "ready", "stopped")
+# Spec 230: a project whose add did not finish has a clone but no order on main; the url may hold a password.
+UNSET = "not set up: origin/main has no specs/ORDER.md; rudnik add <its git url> --yes pushes it, or says what main needs first"
 
 Specs = dict[str, list[str]]
 Statuses = dict[str, feature.Status | None]
@@ -74,9 +76,20 @@ def main(args: list[str]) -> int:
     held = _held(board, authors)
     if held:
         print(held)
-    orders = {name: order.read(project.main(name)).specs() for name in every}
+    if (until := take.paused()) is not None:
+        print(
+            f"paused: this box takes nothing new until {_when(until, False)}; rudnik pause --off"
+        )
+    orders = {
+        name: order.read(project.main(name)).specs()
+        for name in every
+        if project.show(name, order.ORDER) is not None
+    }
     for name in shown:
-        _project(name, orders, board)
+        if name in orders:
+            _project(name, orders, board)
+        else:
+            print(f"{name}: {UNSET}")
     for name in sorted(board.here):
         print(_seat(name, board))
     print(f"build -> {_route(board, 'build', [])}")

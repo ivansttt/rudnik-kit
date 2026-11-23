@@ -226,3 +226,10 @@ def test_a_contributor_finds_the_project_named_and_ruff_clean_on_a_fresh_checkou
     verb = ROOT / "rudnik" / "verbs" / "config.py"
     verb_lines = len(verb.read_text(encoding="utf-8").splitlines())
     assert verb_lines <= CONFIG_VERB_LINES_BEFORE + 3, verb_lines
+
+
+def test_specs_stay_out_of_ruff() -> None:
+    # Specs are prose whose fences are never run: no ruff version formats or lints them.
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    ruff = pyproject.get("tool", {}).get("ruff", {})
+    assert "specs" in ruff.get("extend-exclude", []), ruff

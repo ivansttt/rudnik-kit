@@ -1,0 +1,15 @@
+records 74d264c0c27d4827fa29679661a07a8ecc4e91ee
+tests/test_add.py  its record names tests/test_alerts_stop.py
+tests/test_alerts_stop.py  the spec names it
+tests/test_creds.py  it failed last time
+tests/test_doctor.py  its record names README.md
+tests/test_doctor_misses.py  the spec names it
+tests/test_lock_freeze.py  its record names tests/test_alerts_stop.py
+tests/test_module_budget.py  the spec names it
+tests/test_plugins_skipped.py  its record names rudnik/verbs/doctor.py
+tests/test_readme.py  the spec names it
+tests/test_rehearse.py  it failed last time
+tests/test_release.py  its record names README.md
+tests/test_report.py  its record names rudnik/verbs/doctor.py
+tests/test_service.py  its record names tests/test_alerts_stop.py
+tests/test_update_switch.py  its record names plugins/alerts/rudnik_alerts/__init__.py

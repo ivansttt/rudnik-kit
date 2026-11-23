@@ -3,12 +3,16 @@
 import functools
 import subprocess
 import sys
+import time
 from collections.abc import Callable
+from datetime import datetime
 
 from rudnik import cli, conf, feature, order, project, role, route, spec
 
 ONE_FAMILY = "one-family"
 DEFAULT_SLOTS = 1
+PAUSE = "pause"  # <state>/pause: until when this box takes nothing new (spec 259)
+PAUSE_MAX = 7 * 24 * 60  # the longest pause in minutes, a week (spec 259)
 Reader = Callable[[str], str | None]
 
 
@@ -66,13 +70,27 @@ def _first_ready(
 
 
 def held(name: str, each: str) -> str | None:
-    """Why a plug-in holds each, as "<package>: <answer>" of the first that does or a plug-in's fault; None when free."""
+    """Why each is held: this box's pause, the project's hold line (spec 259), else "<package>: <answer>" of the first
+    plug-in that holds it or a plug-in's fault; None when free."""
+    if (until := paused()) is not None:
+        return f"this box's pause, until {datetime.fromtimestamp(until).astimezone():%H:%M}"
+    if (hold := order.read(project.main(name)).holding()) is not None:
+        return f"the project's hold: {hold or 'held'}"
     try:
         said = _asked(name, cli.PLUGIN_HOLDS, each)
     except _Pass as why:
         say(name, str(why))
         return str(why)
     return next((f"{who}: {answer}" for who, answer in said), None)
+
+
+def paused() -> float | None:
+    """Until when this box takes nothing new (`rudnik pause`, spec 259); None when it is not paused."""
+    try:
+        until = float((conf.state_dir() / PAUSE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return until if time.time() < until <= time.time() + 60 * PAUSE_MAX else None
 
 
 def _asked(name: str, group: str, each: str) -> list[tuple[str, str]]:
@@ -136,31 +154,36 @@ def _free(each: str, lines: order.Order, read: Reader) -> bool:
 def _take_one(name: str, ready: str, base: str, box: str) -> None:
     """The folder first, its branch at base, then the claim's push, judged again on the main it goes on; a
     refused push removes the folder, an accepted one is recorded."""
-    done = project.git(name, "rev-parse", "--verify", f"{base}^{{commit}}")
-    if done.returncode != 0:
-        raise cli.Refused(f"rev-parse {base} in {name}: {done.stderr.strip()}")
-    claim = order.claim()
+    with conf.locked(conf.state_dir() / name / "features"):
+        if not (project.main(name) / ".git").exists():
+            return  # a remove got there first
+        done = project.git(name, "rev-parse", "--verify", f"{base}^{{commit}}")
+        if done.returncode != 0:
+            raise cli.Refused(f"rev-parse {base} in {name}: {done.stderr.strip()}")
+        claim = order.claim()
 
-    def make(read: Reader) -> dict[str, str]:
-        text = read(order.ORDER)
-        if text is None:
-            raise cli.Refused(f"{name}: origin/main has no {order.ORDER}")
-        lines = order.Order(text)
-        if not _free(ready, lines, functools.cache(read)):
-            raise order.Taken(f"{ready} is no longer free to take on main")
-        lines.take(ready, box, claim)
-        return {order.ORDER: lines.text()}
+        def make(read: Reader) -> dict[str, str]:
+            text = read(order.ORDER)
+            if text is None:
+                raise cli.Refused(f"{name}: origin/main has no {order.ORDER}")
+            lines = order.Order(text)
+            if not _free(ready, lines, functools.cache(read)):
+                raise order.Taken(f"{ready} is no longer free to take on main")
+            if lines.holding() is not None:
+                raise order.Taken(f"{name} is held on main")
+            lines.take(ready, box, claim)
+            return {order.ORDER: lines.text()}
 
-    f = feature.start(name, ready, done.stdout.strip(), claim)
-    try:
-        _ = order.commit(project.main(name), make, f"{box} takes {ready}")
-    except order.Taken:
-        f.remove()
-        return
-    except cli.Refused:
-        f.remove()
-        raise
-    f.log("take", claim=claim)
+        f = feature.start(name, ready, done.stdout.strip(), claim)
+        try:
+            _ = order.commit(project.main(name), make, f"{box} takes {ready}")
+        except order.Taken:
+            f.remove()
+            return
+        except cli.Refused:
+            f.remove()
+            raise
+        f.log("take", claim=claim)
 
 
 def say(name: str, text: str) -> None:

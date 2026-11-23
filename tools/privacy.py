@@ -69,10 +69,10 @@ SECRET_SHAPES = (
 )
 SECRET = re.compile("|".join(SECRET_SHAPES), re.ASCII)
 MASK = "***"
-# The private kit's history, refused outside specs/ (the project's record): a dated note, a dated
-# lead-in (a date with its year, then `:`), and its spec and note numbers (the core's specs run below 1000).
+# History that belongs in specs/ (the project's record), refused elsewhere: a dated note, a dated lead-in (a date
+# with its year, then `:`, or set off by commas), and spec and note numbers (the core's specs run below 1000).
 MONTH = r"\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b"
-DATED_NOTE = re.compile(rf"\([^()]*{MONTH}[^()]*[):]|{MONTH} \d{{4}}(?: \([^()]*\))?:")
+DATED_NOTE = re.compile(rf"\([^()]*{MONTH}[^()]*[):]|{MONTH} \d{{4}}(?: \([^()]*\))?:|, {MONTH} \d{{4}},")  # fmt: skip
 PRIVATE_SPEC = re.compile(r"\bspec \d{4,}\b|\bNOTE\.\d+")
 RECORD = "specs/"
 # One commit a NUL-led record: the sha, `name <address>` of the author and of the committer, the message.

@@ -1,0 +1,16 @@
+records 9ee64036c50fe105c36741ada2e30f949bdbc963
+tests/test_add.py  its record names tests/test_module_budget.py
+tests/test_alerts_stop.py  its record names rudnik/build.py
+tests/test_board.py  its record names rudnik/build.py
+tests/test_demo.py  its record names specs/229-the-planner-mends-a-blocked-build-once.md
+tests/test_doctor.py  it failed last time
+tests/test_doctor_misses.py  its record names tests/test_module_budget.py
+tests/test_hand.py  its record names rudnik/build.py
+tests/test_lock_freeze.py  its record names specs/229-the-planner-mends-a-blocked-build-once.md
+tests/test_loop.py  its record names rudnik/build.py
+tests/test_module_budget.py  the spec names it
+tests/test_plan_verb.py  its record names rudnik/plan.py
+tests/test_plugins_skipped.py  its record names rudnik/build.py
+tests/test_privacy.py  its record names tests/test_module_budget.py
+tests/test_rehearse.py  its record names rudnik/build.py
+tests/test_stops.py  the spec names it

@@ -1,6 +1,6 @@
 [project]
 name = "rudnik"
-version = "0.1.0"
+version = "0.2.0"
 description = "A seat-aware runtime that turns a plan into landed features with the model seats a developer already has."
 readme = "README.md"
 license = "MIT"
@@ -35,3 +35,6 @@ build-backend = "hatchling.build"
 # Hatchling ships every file under the package, the *.toml data files with it.
 [tool.hatch.build.targets.wheel]
 packages = ["rudnik"]
+
+[tool.ruff]
+extend-exclude = ["specs"]

@@ -1,6 +1,8 @@
-"""Keep `rudnik run` going as a user service past logout and reboot: `rudnik service install | remove | status`."""
+"""Keep `rudnik run` (and `rudnik board` as rudnik-board.service, when installed) going as user services past logout and reboot: `rudnik service install | remove | status`."""
 
 import os
+import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -8,10 +10,20 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from rudnik import cli
+from rudnik import cli, conf
 from rudnik.verbs import doctor
 
 UNIT = "rudnik.service"
+BACK = "rudnik-back.service"  # with the update plug-in: its put-back, when the loop cannot start (spec 275)
+UNITS = {
+    "run": (UNIT, "the loop that moves every project's features a step a tick"),
+    "board": ("rudnik-board.service", "the board page on 127.0.0.1"),
+    "update": (BACK, "the last kit back when a new one cannot start"),
+}
+# launchd's labels on macOS (spec 289), and launchctl's exits for a service not loaded ("No such process", "Could not find
+# service").
+AGENTS = {"run": "dev.rudnik.run", "board": "dev.rudnik.board"}
+GONE = (3, 113)
 USAGE = "usage: rudnik service install | remove | status"
 NO_USER_SYSTEMD = "this box runs no user systemd: run `rudnik run` in a terminal multiplexer (tmux, screen)"
 COPIED = ("PATH",)
@@ -27,6 +39,8 @@ def main(args: list[str]) -> int:
     forms = {"install": _install, "remove": _remove, "status": _status}
     if len(args) != 1 or args[0] not in forms:
         raise cli.Refused(USAGE)
+    if platform.system() == "Darwin":  # launchd agents, not systemd units (spec 289)
+        return _mac(args[0])
     if args == ["install"] and not (lingers := doctor.lingering())[0]:
         raise cli.Refused(
             lingers[1]
@@ -37,13 +51,98 @@ def main(args: list[str]) -> int:
 
 def _install() -> int:
     variables = _service_variables()
-    text = _unit(_rudnik(), variables)
-    path = _unit_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _ = path.write_text(text, encoding="utf-8")
+    rudnik = _rudnik()
+    verbs = ["run", *sorted({v for v, _, _ in cli.plugin_verbs() if v in UNITS})]
+    for verb in verbs:
+        path = _unit_path(UNITS[verb][0])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = _unit(rudnik, verb, variables, back="update" in verbs)
+        _ = path.write_text(text if verb != "update" else _back(), encoding="utf-8")
     _ = _systemctl("daemon-reload")
-    _ = _systemctl("enable", "--now", UNIT)
-    print(f"installed {path}; the loop runs as {UNIT}")
+    for unit in (UNITS[verb][0] for verb in verbs if verb != "update"):
+        _ = _systemctl("enable", "--now", unit)
+        print(f"installed {_unit_path(unit)}; it runs as {unit}")
+    return _proved(variables)
+
+
+def _mac(form: str) -> int:
+    """`rudnik service` on macOS (spec 289): the loop, and the board when installed, as launchd agents of the login (a Mac
+    that builds stays logged in), started again when they fail; a stop ends the loop alone. The put-back is Linux's."""
+    domain, folder = f"gui/{os.getuid()}", Path.home() / "Library" / "LaunchAgents"
+    if form == "status":
+        return _mac_status(domain, folder / f"{AGENTS['run']}.plist")
+    if form == "remove":
+        for label in AGENTS.values():
+            path = folder / f"{label}.plist"
+            # Refused when launchctl cannot unload it: the file of an agent still loaded stays.
+            _ = _bootout(f"{domain}/{label}")
+            print(f"removed {path}" if path.exists() else f"no {path}")
+            path.unlink(missing_ok=True)
+        return 0
+    # First, so a refusal here unloads nothing.
+    variables, rudnik = _service_variables(), _rudnik()
+    log = conf.state_dir().resolve() / "service.log"
+    plugged = {"board"} & {verb for verb, _, _ in cli.plugin_verbs()}
+    for verb in ["run", *plugged]:
+        label, path = AGENTS[verb], folder / f"{AGENTS[verb]}.plist"
+        # SSH_AUTH_SOCK empty: the login's agent socket never reaches the loop, as UnsetEnvironment does on Linux.
+        agent = {"Label": label, "ProgramArguments": [str(rudnik), verb], "RunAtLoad": True, "AbandonProcessGroup": True,
+                 "EnvironmentVariables": variables | {"SSH_AUTH_SOCK": ""}, "KeepAlive": {"SuccessfulExit": False},
+                 "StandardOutPath": str(log), "StandardErrorPath": str(log)}  # fmt: skip
+        folder.mkdir(parents=True, exist_ok=True)
+        old = path.read_bytes() if path.is_file() else None
+        loaded = _bootout(f"{domain}/{label}")  # a loaded agent is replaced
+        _ = path.write_bytes(plistlib.dumps(agent))
+        done = _run(["launchctl", "bootstrap", domain, str(path)])
+        if done.returncode != 0:
+            # The agent as it was: its old file back, loaded again if it was; no new file left behind.
+            _ = path.write_bytes(old) if old is not None else path.unlink()
+            said = f"launchctl bootstrap failed: {done.stderr.strip()}"
+            if (
+                loaded
+                and _run(["launchctl", "bootstrap", domain, str(path)]).returncode
+            ):
+                said += f"; {label} as it was is not loaded again"
+            raise cli.Refused(said)
+        print(f"installed {path}; it runs as {label}")
+    return _proved(variables)
+
+
+def _bootout(target: str) -> bool:
+    """Whether target was loaded and is now out; refused when launchctl fails otherwise than on nothing loaded."""
+    done = _run(["launchctl", "bootout", target])
+    if done.returncode not in (0, *GONE):
+        raise cli.Refused(f"launchctl bootout {target} failed: {done.stderr.strip()}")
+    return done.returncode == 0
+
+
+def _mac_status(domain: str, plist: Path) -> int:
+    """The loop agent's state from launchctl, then the last lines of the log its installed plist names."""
+    said = _run(["launchctl", "print", f"{domain}/{AGENTS['run']}"])
+    if said.returncode not in (0, *GONE):
+        raise cli.Refused(f"launchctl print failed: {said.stderr.strip()}")
+    states = [
+        line.strip()[8:]
+        for line in said.stdout.splitlines()
+        if line.strip().startswith("state = ")
+    ]
+    state = (states or ["unknown"])[0] if said.returncode == 0 else "not loaded"
+    print(f"{AGENTS['run']}: {state}")
+    out = (
+        plistlib.loads(plist.read_bytes()).get("StandardOutPath")
+        if plist.is_file()
+        else None
+    )
+    lines = (
+        Path(out).read_text(encoding="utf-8", errors="replace").splitlines()
+        if out and Path(out).is_file()
+        else []
+    )
+    print("\n".join(lines[-int(LOG_LINES) :]) or "(no log)")
+    return 0
+
+
+def _proved(variables: dict[str, str]) -> int:
     print(f"push (as the service): {_push_as_service(variables)}")
     print("a terminal's `rudnik doctor` proves the terminal's push, not the service's")
     print("next: rudnik doctor")
@@ -51,11 +150,14 @@ def _install() -> int:
 
 
 def _remove() -> int:
-    path = _unit_path()
-    _ = _systemctl("disable", "--now", UNIT)
-    path.unlink(missing_ok=True)
+    for unit, _ in UNITS.values():
+        path = _unit_path(unit)
+        if unit == UNIT or path.exists():  # systemd cannot disable an unknown unit
+            if unit != BACK:  # never enabled (spec 275)
+                _ = _systemctl("disable", "--now", unit)
+            path.unlink(missing_ok=True)
+            print(f"removed {path}")
     _ = _systemctl("daemon-reload")
-    print(f"removed {path}")
     return 0
 
 
@@ -67,8 +169,8 @@ def _status() -> int:
     return 0
 
 
-def _unit_path() -> Path:
-    return Path.home() / ".config" / "systemd" / "user" / UNIT
+def _unit_path(unit: str) -> Path:
+    return Path.home() / ".config" / "systemd" / "user" / unit
 
 
 def _rudnik() -> Path:
@@ -105,16 +207,18 @@ def _one_line(name: str, value: str) -> str:
     return value
 
 
-def _unit(rudnik: Path, variables: dict[str, str]) -> str:
+def _unit(rudnik: Path, verb: str, variables: dict[str, str], back: bool) -> str:
     environment = "".join(
         f'Environment="{name}={value.translate(QUOTING)}"\n'
         for name, value in variables.items()
     )
+    failing = f"OnFailure={BACK}\nStartLimitIntervalSec=60\nStartLimitBurst=5\n"
     return (
         "[Unit]\n"
-        "Description=rudnik: the loop that moves every project's features a step a tick\n\n"
+        f"Description=rudnik: {UNITS[verb][1]}\n"
+        f"{failing if back and verb == 'run' else ''}\n"
         "[Service]\n"
-        f'ExecStart="{str(rudnik).translate(QUOTING)}" run\n'
+        f'ExecStart="{str(rudnik).translate(QUOTING)}" {verb}\n'
         "Restart=on-failure\n"
         # A stop or restart kills the loop alone, never a build or gate it started.
         "KillMode=process\n"
@@ -122,6 +226,26 @@ def _unit(rudnik: Path, variables: dict[str, str]) -> str:
         "UnsetEnvironment=SSH_AUTH_SOCK\n\n"
         "[Install]\n"
         "WantedBy=default.target\n"
+    )
+
+
+def _back() -> str:
+    """rudnik-back.service (spec 275): when the loop's unit hit its start limit and the update plug-in left its put-back
+    script, run it, then start the loop again."""
+    script = str(conf.state_dir().resolve() / "update" / "back.sh")
+    script = f'"{_one_line("the put-back script", script).translate(QUOTING)}"'
+    systemctl = shutil.which("systemctl") or "/usr/bin/systemctl"
+    result = f"$$({systemctl} --user show -p Result --value {UNIT})"
+    return (
+        f"[Unit]\nDescription=rudnik: {UNITS['update'][1]}\n"
+        # OnFailure starts it at each failed start of the loop, so it has no start limit of its own; the condition skips all
+        # but the start that hit the loop's limit.
+        "StartLimitIntervalSec=0\n\n[Service]\nType=oneshot\n"
+        # The script's path is the shell's $0, so the condition needs no quoting of its own.
+        f'ExecCondition=/bin/sh -c \'test -f "$$0" && test "{result}" = start-limit-hit\' {script}\n'
+        f"ExecStart=/bin/sh {script}\n"
+        f"ExecStartPost={systemctl} --user reset-failed {UNIT}\n"
+        f"ExecStartPost={systemctl} --user start {UNIT}\n"
     )
 
 

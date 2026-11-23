@@ -24,12 +24,6 @@ from tests.test_land import (
 
 # What the remote's pre-receive hook says to every push (spec 184).
 REFUSED = "main takes no push from this kit"
-# The line the budget of rudnik/ gives this spec, above `RUDNIK_LINES_BEFORE_143` in tests/test_module_budget.py (186).
-GRANT = (
-    "# owner, 20 Nov 2026, main moving under a gated feature costs a turn and the third gate takes the landing lease"
-    " (186): +30."
-)
-ROOT = Path(__file__).resolve().parent.parent
 # The ref on the remote that holds the landing lease, or `free` (spec 186), and the specs of the walk's other features.
 LANDING = "refs/rudnik/landing"
 MOVER = "082-the-gauge-reads-each-dial-once"
@@ -349,19 +343,6 @@ def test_a_remote_that_never_answers_is_a_wait(
     assert freed is not None and freed[1] == "free", freed
     assert "cannot-land" in loop.STOPS
     assert loop.STOPS is ledger.STOPS is stops.STOPS
-
-    # This walk counts no lines of rudnik/: the one budget does, and grants this spec +30 in the grants right above its
-    # base (a later spec's grant may follow it there, spec 208).
-    lines = (ROOT / "tests" / "test_module_budget.py").read_text("utf-8").splitlines()
-    base = next(
-        n
-        for n, line in enumerate(lines)
-        if line.startswith("RUDNIK_LINES_BEFORE_143 = ")
-    )
-    first = base
-    while first > 0 and lines[first - 1].startswith("# "):
-        first -= 1
-    assert GRANT in lines[first:base], lines[base - 3 : base + 1]
 
 
 def test_a_move_under_the_lease_stops_and_a_lease_left_behind_goes_stale(

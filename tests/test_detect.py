@@ -2,6 +2,7 @@
 
 import ast
 import importlib
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -133,6 +134,58 @@ def test_a_machine_is_read_from_its_files_and_its_tools(
     empty.mkdir()
     nothing = detect.machine(str(empty))
     assert nothing["wsl"] is False
+
+    # A Mac (spec 277): platform.system() says Darwin, and the tree is not read. Its cores and memory are the container VM's:
+    # podman machine's from `podman info --format`, else Docker Desktop's from `docker info --format`, else the Mac's own
+    # (os.cpu_count() and `sysctl -n hw.memsize`). Its os is macOS at sw_vers's version; it has no GPU a container gets.
+    _tool(tools, "sw_vers", "echo 15.1")
+    _tool(tools, "sysctl", "echo 34359738368")
+    podman = _tool(
+        tools,
+        "podman",
+        'case "$*" in *--format*) echo "4 8589934592" ;; *) echo host ;; esac',
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(detect.platform, "system", lambda: "Darwin")
+        mac = detect.machine(str(tree))
+        assert set(mac) == MACHINE_KEYS, mac
+        assert (mac["os"], mac["version"], mac["wsl"], mac["gpu"]) == (
+            "macOS",
+            "15.1",
+            False,
+            "none",
+        )
+        assert (mac["runtime"], mac["cores"], mac["ram_gb"]) == ("podman", 4, 8), mac
+        podman.unlink()
+        _tool(
+            tools,
+            "docker",
+            'case "$*" in *--format*) echo "6 17179869184" ;; *) echo host ;; esac',
+        )
+        mac = detect.machine(str(tree))
+        assert (mac["runtime"], mac["cores"], mac["ram_gb"]) == ("docker", 6, 16), mac
+        (tools / "docker").unlink()
+        mac = detect.machine(str(tree))
+        assert (mac["runtime"], mac["cores"], mac["ram_gb"]) == (
+            "none",
+            os.cpu_count() or 1,
+            32,
+        ), mac
+
+    # On a Mac whose runtime is podman, doctor asks no Linux fix of its subordinate ids or cgroups: the VM holds them.
+    doctor = importlib.import_module("rudnik.verbs.doctor")
+    conf = importlib.import_module("rudnik.conf")
+    conf.found_path().parent.mkdir(parents=True, exist_ok=True)
+    conf.found_path().write_text(
+        '[machine]\nos = "macOS"\nruntime = "podman"\n', encoding="utf-8"
+    )
+    for proof in (doctor._subids, doctor._cgroup):  # pyright: ignore[reportPrivateUsage]
+        assert doctor._podman(proof) == (True, doctor.MAC_VM), proof  # pyright: ignore[reportPrivateUsage]
+    conf.found_path().write_text(
+        '[machine]\nos = "Ubuntu"\nruntime = "podman"\n', encoding="utf-8"
+    )
+    assert doctor._podman(lambda: (False, "kit-linux-fix")) == (False, "kit-linux-fix")  # pyright: ignore[reportPrivateUsage]
+    conf.found_path().unlink()
 
     # `rudnik machine`, under the kit's home and its PATH, on this box: both tables as TOML, and no file written.
     monkeypatch.setenv("PATH", env["PATH"])

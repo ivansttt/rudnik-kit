@@ -54,6 +54,7 @@ CHECKS = (
     "python",
     "git",
     "hosts",
+    "kernel",
     "found",
     "linger",
     "subids",

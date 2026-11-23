@@ -212,6 +212,7 @@ def _vendor(
         "install": _install(name, script),
         "models": {"build": model, "review": model, "plan": model},
         "login": login,
+        "hosts": [f"{name}.example.com"],
     }
 
 

@@ -1,13 +1,14 @@
 """How a feature waits and stops (specs 027, 62, 63, 65), out of loop.py (spec 128); loop.<name> still reaches each."""
 
 import re
+import shutil
 import socket
 import subprocess
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from rudnik import conf, feature, order, project
+from rudnik import conf, feature, order, project, role, route
 from rudnik.children import end
 from rudnik.feature import Feature, Status
 from rudnik.ledger import CAPS, STOPS, WAIT_HOURS, WAITS
@@ -16,6 +17,8 @@ from rudnik.take import say
 BOX = socket.gethostname().split(".")[0]
 FIRST_BACKOFF_SECONDS = 30.0
 LAST_BACKOFF_SECONDS = 600.0
+# A capped turn of these goes to the planner once first, as a builder's BLOCKED does (spec 229), when a seat can plan.
+MENDS = ("rounds", "no-commit")
 ISO_Z = "%Y-%m-%dT%H:%M:%SZ"
 # strptime takes unpadded fields too; the producers write only this shape.
 ISO_Z_SHAPE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", re.ASCII)
@@ -74,24 +77,38 @@ def _moment(until: str) -> float | None:
 
 def turn(f: Feature, kind: str, why: str) -> bool:
     """Count one turn of kind, the only place one goes up (a spec changed on main clears them first); whether f stopped."""
-    try:  # a read that fails or times out holds nothing and clears nothing
-        blob = project.git(f.project, "rev-parse", f"origin/main:specs/{f.spec}.md")
-    except (OSError, subprocess.TimeoutExpired):
-        blob = None
-    read = blob.stdout if blob is not None and blob.returncode == 0 else None
+    read = _spec_blob(f)
     with f.hold() as status:
         if read and status.setdefault("spec_blob", read) != read:
             status.update(spec_blob=read, round=0, failures={}, waited={}, wait=None)
         counts = dict(held) if conf.is_table(held := status.get("failures")) else {}
-        count = 1 + _int(status.get("round") if kind == "rounds" else counts.get(kind))
+        count = 1 + whole(status.get("round") if kind == "rounds" else counts.get(kind))
         capped = count >= CAPS[kind]
-        if not capped and kind == "rounds":
+        mend = capped and kind in MENDS and "mended" not in status and _planned()
+        if mend:  # the next build round asks the planner first (plan.mend)
+            status.update(mended=why, mend=f"{kind} {why}")
+        elif not capped and kind == "rounds":
             status["round"] = count
         elif not capped:
             status["failures"] = {**counts, kind: count}
-    if capped:
+    if capped and not mend:
         stop(f, kind, why)
-    return capped
+    return capped and not mend
+
+
+def _spec_blob(f: Feature) -> str | None:
+    """The blob of f's spec on origin/main; a read that fails or times out holds nothing and clears nothing."""
+    try:
+        blob = project.git(f.project, "rev-parse", f"origin/main:specs/{f.spec}.md")
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return blob.stdout if blob.returncode == 0 else None
+
+
+def _planned() -> bool:
+    """Whether a seat on this box can fill the plan role; `[roles] plan = []` turns the mend off."""
+    seats, ranks = role.seats_here(versions=False), route.load_ranks()
+    return bool(route.choices("plan", seats, ranks))
 
 
 def _wait_over(f: Feature) -> bool:
@@ -125,7 +142,7 @@ def _stop_finishing(f: Feature, count: int) -> None:
         stopped: Status = {
             "code": "cannot-check",
             "why": f"{count} landings ended and left the landed record unwritten; the order already says landed",
-            "round": _int(status.get("round")),
+            "round": whole(status.get("round")),
             "claim": None,
             "at": time.time(),
         }
@@ -135,6 +152,36 @@ def _stop_finishing(f: Feature, count: int) -> None:
         _log_stop(f, stopped)
     except OSError as err:
         say(f.project, f"{f.spec}: its stop stands with no record: {err}")
+
+
+def _caches(f: Feature) -> None:
+    """f's npm download caches go (the deps folders keep them across setups, spec 012); the next setup fetches anew."""
+    for job in ("build", "gate"):
+        shutil.rmtree(f.deps / job / "npm-cache", ignore_errors=True)
+
+
+# A stop whose why names a fault the box knows a fix for: (its words, the fix, its name). The fix is made at once, once
+# a claim, and the step runs again instead of the stop; a second stop of the same fault stops (the kit's KNOWN).
+KNOWN = (
+    (
+        re.compile(r"npm (ERR!|error) .*(EINTEGRITY|ENOTEMPTY|cache)"),
+        _caches,
+        "npm cache rebuilt",
+    ),
+)
+
+
+def _fixed(f: Feature, code: str, why: str) -> bool:
+    """Whether a known fix of why was made now, and f goes on at its step."""
+    known = [row for row in KNOWN if row[0].search(why)]
+    if code == "by-hand" or not known or f.status.get("fixed") == known[0][2]:
+        return False
+    known[0][1](f)
+    with f.hold() as status:
+        status["fixed"] = known[0][2]
+        _ = status.pop("child", None)
+    say(f.project, f"{f.spec}: {known[0][2]}, and its step runs again")
+    return True
 
 
 def stop(f: Feature, code: str, why: str) -> None:
@@ -147,6 +194,8 @@ def stop(f: Feature, code: str, why: str) -> None:
     stop drops it."""
     if code not in STOPS:
         raise ValueError(f"no stop code {code!r}: one of {', '.join(STOPS)}")
+    if _fixed(f, code, why):
+        return
     with f.hold() as status:
         claim = status.get("claim")
         stopped = status.get("stopped")
@@ -154,13 +203,14 @@ def stop(f: Feature, code: str, why: str) -> None:
             stopped = {
                 "code": code,
                 "why": why,
-                "round": _int(status.get("round")),
+                "round": whole(status.get("round")),
                 "claim": claim,
                 "at": time.time(),
             }
         status["stopped"] = stopped
         _end_wait(status)
         _ = status.pop("backoff", None)
+        _ = status.pop("mend", None)  # a stop overtook it: no second ask
         child = status.pop("child", None)
         if code == "by-hand" and child is not None:
             status["ending"] = child
@@ -179,13 +229,16 @@ def end_ending(f: Feature) -> None:
         _ = status.pop("ending", None)
 
 
+def rule(status: Status, note: str) -> None:
+    rulings = had if isinstance(had := status.get("rulings"), list) else []
+    if note and rulings[-1:] != [note]:
+        status["rulings"] = [*rulings, note]
+
+
 def lift(f: Feature, note: str) -> None:
     """Lift f's stop in one hold: the note its last ruling, at building with its turns kept, a child to `ending`."""
     with f.hold() as status:
-        rulings = status.get("rulings")
-        rulings = rulings if isinstance(rulings, list) else []
-        if note and rulings[-1:] != [note]:
-            status["rulings"] = [*rulings, note]
+        rule(status, note)
         _ = status.pop("stopped", None)
         status["step"] = "building"
         child = status.pop("child", None)
@@ -194,7 +247,7 @@ def lift(f: Feature, note: str) -> None:
 
 
 def resume(spec: str, claim: str) -> Callable[[order.Order], None]:
-    """The line back to building under claim when it reads stopped or retry; nothing when it reads building already."""
+    """The line back to building under claim when it reads stopped, retry or noted; nothing when it reads building already."""
 
     def apply(lines: order.Order) -> None:
         held = lines.held(spec)
@@ -216,6 +269,14 @@ def given(f: Feature, words: list[str], stopped: object) -> bool:
             # The stop is written first: a push or a record that fails still ends the child.
             end_ending(f)
         return True
+    if state == "noted":
+        # A note to a feature that builds (spec 245): a ruling its builder reads at its next round; no child is ended,
+        # and a stop made here before it came stands (the line reads building again, so _unfinished pushes the stop).
+        with f.hold() as status:
+            rule(status, said)
+        noted = f"{f.spec} noted on {BOX}"
+        _ = order.change(project.main(f.project), resume(f.spec, claim), noted)
+        return False
     if state == "retry":
         lift(f, said)
         end_ending(f)
@@ -270,5 +331,5 @@ def _push_stop(f: Feature, claim: str, why: str) -> bool:
     return order.change(project.main(f.project), apply, f"{f.spec} stopped on {BOX}")
 
 
-def _int(value: object) -> int:
+def whole(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0

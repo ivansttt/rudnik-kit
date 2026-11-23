@@ -342,17 +342,17 @@ def _space(vm: Vm) -> None:
 
 def _prepare(vm: Vm, staged: Staged) -> None:
     """The staged remote, the git config, the documented credential files and environment, Claude Code bootstrapped."""
-    vm.scp([str(staged.remote)], vm.remote("rudnik-rehearsal.git"))
-    vm.scp([str(staged.gitconfig)], vm.remote("rudnik-rehearsal.gitconfig"))
-    if staged.home is not None:
-        vm.scp([str(p) for p in sorted(staged.home.iterdir())], vm.remote(""))
-    env = vm.run / "session.env"
+    env = vm.run / SESSION_ENV
     _ = env.write_text(
         "".join(f"{k}={shlex.quote(os.environ[k])}\n" for k in staged.env),
         encoding="utf-8",
     )
     env.chmod(0o600)
-    vm.scp([str(env)], vm.remote(SESSION_ENV))
+    home = sorted(staged.home.iterdir()) if staged.home is not None else []
+    # One copy into the home, each under the name the bootstrap and the session read.
+    vm.scp(
+        [str(p) for p in [staged.remote, staged.gitconfig, *home, env]], vm.remote("")
+    )
     _ = vm.ssh(BOOTSTRAP)
 
 

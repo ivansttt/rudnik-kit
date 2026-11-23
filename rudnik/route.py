@@ -60,18 +60,19 @@ def _vendor_table() -> vendors.VendorTable:
     return vendors.load()
 
 
-def _model(role: str, name: str, seat: SeatTable) -> str:
-    """The vendor table's id for the role; a seat that carries the table's `models` itself keeps them."""
+def model(role: str, name: str, seat: SeatTable) -> str:
+    """The vendor table's id for the role; a seat that carries the table's `models` itself keeps them, and a seat
+    with no `models` takes its one `model` for every role (spec 249)."""
     models = seat.get("models")
     if not isinstance(models, Mapping):
         models = _vendor_table().get(name, {}).get("models")
-    model = models.get(role) if isinstance(models, Mapping) else None
-    return model if isinstance(model, str) else ""
+    named = models.get(role) if isinstance(models, Mapping) else seat.get("model")
+    return named if isinstance(named, str) else ""
 
 
 def _fit(role: str, name: str, seat: SeatTable) -> bool:
     """Usable but for a pause: on, with a model for the role, and a writer if it builds."""
-    if not _on(seat) or not _model(role, name, seat):
+    if not _on(seat) or not model(role, name, seat):
         return False
     return role != "build" or seat.get("writes") is True
 
@@ -129,7 +130,7 @@ def choices(
         if name in paused or not _takes(role, name, seats, ranks, authors):
             continue
         seat = seats[name]
-        picked.append(Choice(name, _model(role, name, seat), _family(seat)))
+        picked.append(Choice(name, model(role, name, seat), _family(seat)))
     low = {name for name, share in left.items() if share < reserve}
     return sorted(picked, key=lambda choice: choice.seat in low)
 

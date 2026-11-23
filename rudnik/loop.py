@@ -73,6 +73,8 @@ STOPPING = {
     "cannot": "cannot-check",
     "cannot-land": "cannot-land",
     "kit": "kit",
+    "rounds": "rounds",
+    "no-commit": "no-commit",
 }
 FINISHING_STARTS = 3
 # Starts of one step that may end with no pid recorded and no answer before the step is judged died.
@@ -233,16 +235,25 @@ def _known(f: Feature, step: str, word: str) -> str:
     return "raised" if step == "gated" else "failed"
 
 
+def _after(f: Feature, step: str, word: str, said: str) -> str:
+    """The step a turn that did not fail goes to; the last round's findings land, a spec of their own (land.left)."""
+    if word == "findings" and land.left(f, said):
+        return "landing"
+    return NEXT[(step, word)]
+
+
 def _go_on(f: Feature, status: Status, word: str, said: str) -> None:
     """The next step, a failure and a move to building each a turn (spec 185), or the stop of a turn at its cap."""
     step = str(status.get("step"))
     failing = FAILURES[step].get(word)
-    after = step if failing else NEXT[(step, word)]
+    after = step if failing else _after(f, step, word, said)
     costs = after == "building"
     turned = failing or ("moved" if word == "moved" else None)  # a move, a turn (186)
     for kind in (turned, "rounds" if costs else None):
         if kind and stops.turn(f, kind, said.splitlines()[0]):
             return
+        if f.status.get("mend") != status.get("mend"):  # this settle's turn set it
+            break
     with f.hold() as moved:
         _ = moved.pop("child", None)
         _ = moved.pop("backoff", None)
@@ -261,11 +272,14 @@ def _go_on(f: Feature, status: Status, word: str, said: str) -> None:
 def _not_mine(
     f: Feature, status: Status, line: list[str] | None, listing: Listing, gating: bool
 ) -> None:
-    """A feature whose line lost its claim ends, unless it is a landing whose push went: that one is finished."""
+    """A feature whose line lost its claim ends, unless it is a landing whose push went: that one
+    is finished. A withdrawn line (spec 238) ends it always."""
     if "ending" in status:
         end_ending(f)
     head = status.get("head")
-    if not (isinstance(head, str) and _on_main(f.project, head)):
+    if line == ["withdrawn"] or not (
+        isinstance(head, str) and _on_main(f.project, head)
+    ):
         end(f, status.get("child"))
         f.remove()
         return

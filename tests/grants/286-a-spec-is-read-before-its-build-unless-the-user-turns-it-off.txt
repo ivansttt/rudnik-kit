@@ -1,0 +1,1 @@
+rudnik +1 a spec is read before its build unless the user turns it off

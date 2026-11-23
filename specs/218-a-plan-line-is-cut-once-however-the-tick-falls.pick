@@ -1,0 +1,12 @@
+records 8c1545e89f094824c8992938447db5dfb08ef83e
+tests/test_add.py  its record names rudnik/ticks/plan.py
+tests/test_alerts_stop.py  its record names rudnik/ticks/plan.py
+tests/test_board.py  its record names rudnik/ticks/plan.py
+tests/test_gpu.py  its record names rudnik/ticks/plan.py
+tests/test_hand.py  its record names rudnik/ticks/plan.py
+tests/test_ledger_contract.py  its record names rudnik/ticks/plan.py
+tests/test_module_budget.py  it failed last time
+tests/test_plugins_skipped.py  its record names rudnik/ticks/plan.py
+tests/test_rehearse.py  it failed last time
+tests/test_report.py  its record names rudnik/ticks/plan.py
+tests/test_stops.py  its record names rudnik/ticks/plan.py

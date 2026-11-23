@@ -274,7 +274,7 @@ a cause, nothing a reader has to decode. A spec that grows the code deletes firs
 | the tests | 27,000 | `tests/` | Rewritten: at most two tests a spec, each a walk through real git and a scripted model; one small suite in real containers. |
 
 Left behind for good: the game pipeline, film and visual checks, the hardware handbook, wallpapers,
-settings sync, the review corpus, kit faults that become specs, and every HTML page.
+settings sync and the review corpus.
 
 ## The privacy rule
 

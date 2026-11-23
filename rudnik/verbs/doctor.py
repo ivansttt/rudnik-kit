@@ -1,5 +1,6 @@
 """Prove this box can build and land, each check doing the real thing once: `rudnik doctor [--no-calls]`."""
 
+import json
 import os
 import pwd
 import re
@@ -45,6 +46,7 @@ PROBE_PREFIX = "rudnik-doctor-"
 PROBE_HEX_BYTES = 6
 # The role whose model a seat's proof calls, and whose home creds.box makes and deletes.
 PROOF_ROLE = "plan"
+VERDICT = "doctor.json"  # <state>/doctor.json: the last run's first miss code or null, and when (spec 263)
 
 Check = tuple[str, bool, str]
 Pause = tuple[float, str]
@@ -54,10 +56,18 @@ FAILS = (cli.Refused, sandbox.Cannot, ValueError, OSError, subprocess.Subprocess
 SKIPPED: Check = ("seats", True, f"not called: {NO_CALLS} skips the seats' proofs")
 SUBUID, SUBGID = Path("/etc/subuid"), Path("/etc/subgid")
 CGROUP = Path("/sys/fs/cgroup")
+# A pacman -Syu that upgrades the kernel removes the running one's modules: bridge and veth cannot load (spec 226).
+MODULES = Path("/usr/lib/modules")
 SUBIDS_LEAST, SUBIDS_FROM = 65536, 100000
 SUBIDS_ROW = re.compile(r"([^:]+):(\d+):(\d+)", re.ASCII)
 NOT_ROOTLESS = "not a rootless podman box"
+MAC_VM = "podman runs in its machine's Linux VM on macOS: the VM holds the ids and cgroups (spec 277)"
 LINGER = "lingering is off, so the loop stops at logout: sudo loginctl enable-linger "
+# There while systemd runs the box (sd_booted's test); a WSL box without it is told its switch, WSL1 its move first (spec 284).
+SYSTEMD = Path("/run/systemd/system")
+SWITCH = "in /etc/wsl.conf (sudo) set systemd=true under its one [boot] section (add [boot] if it has none, change a systemd=false), run `wsl --shutdown` in Windows, then open WSL again"  # fmt: skip
+WSL_SYSTEMD = "this WSL runs no systemd: " + SWITCH
+WSL1 = "WSL1 cannot run systemd: in Windows run `wsl --set-version <distro> 2` (`wsl -l -v` names the distro), then " + SWITCH  # fmt: skip
 DELEGATE = (
     "sudo mkdir -p /etc/systemd/system/user@.service.d && printf '[Service]\\nDelegate=cpu cpuset io memory pids\\n'"
     " | sudo tee /etc/systemd/system/user@.service.d/delegate.conf >/dev/null && sudo systemctl daemon-reload, then log out and back in"
@@ -67,11 +77,17 @@ DELEGATE = (
 def main(args: list[str]) -> int:
     if any(arg != NO_CALLS for arg in args):
         raise cli.Refused(f"usage: rudnik doctor [{NO_CALLS}]")
-    misses: list[str] = []
+    misses: list[tuple[str, str]] = []
     for code, ok, text in _checks(calls=NO_CALLS not in args):
         print(f"{'ok' if ok else 'MISS'} {code}: {text}", flush=True)
-        misses += [] if ok else [f"FAIL {code}: {text}"]
-    print(misses[0] if misses else "PASS")
+        misses += [] if ok else [(code, text)]
+    # The verdict a board card carries (spec 263): the first miss's code, never its words, and when.
+    verdict = {"miss": misses[0][0] if misses else None, "at": int(time.time())}
+    try:
+        conf.write_atomic(conf.state_dir() / VERDICT, json.dumps(verdict) + "\n")
+    except OSError as error:  # a full or read-only state folder: the verdict stands
+        print(f"rudnik doctor: the verdict was not kept: {error}", file=sys.stderr)
+    print("FAIL {}: {}".format(*misses[0]) if misses else "PASS")
     return 1 if misses else 0
 
 
@@ -84,6 +100,7 @@ def _checks(calls: bool) -> Iterator[Check]:
     yield _python()
     yield _git()
     yield _proof("hosts", _hosts)
+    yield _proof("kernel", _kernel)
     yield (found := _found())
     if not found[1]:
         return  # every later proof reads found.toml
@@ -97,6 +114,24 @@ def _checks(calls: bool) -> Iterator[Check]:
     yield from _seats() if calls else [SKIPPED]
     yield _proof("families", _families)
     yield _proof("push", _push)
+    yield from _plugins()
+
+
+def _plugins() -> Iterator[Check]:
+    """Each tick or judge plug-in's `unset()` line, what to add to set what it needs, as ok (spec 219, 272): a setting not made is a
+    fact, as a seat not set up is, never a miss that stops `./install.sh --join`. A plug-in that cannot say is a MISS."""
+    ticks = cli.plugins(cli.PLUGIN_TICKS)
+    named = {entry.name for entry in ticks}
+    judges = [e for e in cli.plugins(cli.PLUGIN_JUDGES) if e.name not in named]
+    for entry in [*ticks, *judges]:
+        try:
+            unset = getattr(entry.load(), "unset", None)
+            line = unset() if unset is not None else None
+        except cli.PLUGIN_FAULTS as err:
+            yield (f"plugin-{entry.name}", False, cli.fault(err))
+            continue
+        if line is not None:
+            yield (f"plugin-{entry.name}", True, line)
 
 
 def _proof(code: str, prove: Callable[..., Proof], *args: object) -> Check:
@@ -129,6 +164,14 @@ def _hosts() -> Proof:
     return (False, f"vendor {bare} names no hosts: add `hosts = [...]` to its table") if bare else (True, f"every vendor names its hosts ({len(table)} vendors)")  # fmt: skip
 
 
+def _kernel() -> Proof:
+    release = os.uname().release
+    names = sorted(kept.name for kept in MODULES.glob("*/"))  # "*/": folders only
+    if names and release not in names:
+        return (False, f"kernel {release} is running but {MODULES} holds only {', '.join(names)}: an upgrade replaced it; reboot, then rudnik doctor")  # fmt: skip
+    return (True, f"kernel {release} has its modules")
+
+
 def _found() -> Check:
     path = conf.found_path()
     there = path.is_file()
@@ -146,6 +189,11 @@ def user() -> str:
 
 def lingering() -> Proof:
     """Whether the user's loop outlives logout, never raising: `service install` refuses on this miss's line."""
+    machine = conf.found().get("machine")
+    if conf.is_table(machine) and machine.get("wsl") is True and not SYSTEMD.is_dir():
+        # WSL1's kernel ends -Microsoft, WSL2's -microsoft-standard-WSL2: only WSL2 can run systemd
+        kernel = str(machine.get("kernel", "")).lower()
+        return False, WSL1 if kernel.endswith("-microsoft") else WSL_SYSTEMD
     if shutil.which("loginctl") is None:
         return True, "no loginctl on PATH: no logind, nothing ends at logout"
     asked = ["loginctl", "show-user", user(), "--property=Linger", "--value"]
@@ -165,6 +213,8 @@ def _podman(prove: Callable[[], Proof]) -> Proof:
     machine = conf.load().get("machine")
     runtime = machine.get("runtime") if conf.is_table(machine) else None
     rootless = conf.load().get("sandbox") != "none" and runtime == "podman"
+    if rootless and conf.is_table(machine) and machine.get("os") == "macOS":
+        return True, MAC_VM
     return prove() if rootless else (True, NOT_ROOTLESS)
 
 
@@ -262,9 +312,8 @@ def _seat(name: str, row: conf.Table, held: Pause | None) -> Proof:
         return False, f"{row.get('state')}: {row.get('need')}"
     if row.get("metered") is True and row.get("use") is not True:
         return True, "not called, it waits for your yes"
-    models = row.get("models")
-    model = models.get(PROOF_ROLE) if conf.is_table(models) else None
-    if not isinstance(model, str):
+    model = route.model(PROOF_ROLE, name, row)
+    if not model:
         return False, f"no {PROOF_ROLE} model in the vendor table"
     got = _call(name, row, model)
     if got.state == "ok":

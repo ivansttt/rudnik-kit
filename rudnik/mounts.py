@@ -2,7 +2,9 @@
 
 import glob
 import hashlib
+import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -27,6 +29,7 @@ CDI_FOLDERS = ("etc/cdi", "var/run/cdi")
 WSL_LIBRARIES = "/usr/lib/wsl:/usr/lib/wsl:ro"
 # The base the default image is built from: a project with no `from` of its own runs that image.
 DEFAULT_BASE = "debian:stable-slim"
+NODE_MAJOR = re.compile(r"\d+")  # the Node a project asks for, by its major (spec 276)
 # Where the links go when neither the temporary folder nor $XDG_RUNTIME_DIR is outside the state.
 FIXED_TEMPS = ("/tmp", "/var/tmp")
 # SELinux is on when its filesystem holds `enforce`. Podman relabels a mount's source, the kit's link, not the folder
@@ -39,15 +42,20 @@ NVIDIA_GPU = {"podman": "--device=nvidia.com/gpu=all", "docker": "--gpus=all"}
 
 def _image(table: conf.Table, name: str | None) -> str:
     """The tag project name runs: its own, built from the base its main names, else the default; never another."""
-    base = base_of(name) if name else None
-    if name and base is not None:
+    base, node = (base_of(name), node_of(name)) if name else (None, None)
+    if name and (base is not None or node is not None):
         images = table.get("images")
         record = images.get(name) if conf.is_table(images) else None
         built = record if conf.is_table(record) else {}
         tag = built.get("tag")
-        if built.get("from") != base or not isinstance(tag, str) or not tag:
+        if (
+            (built.get("from"), built.get("node")) != (base, node)
+            or not isinstance(tag, str)
+            or not tag
+        ):
+            with_node = f" with Node {node}" if node else ""
             raise cli.Refused(
-                f"{name}: no image built from its base {base}: run `rudnik image {name}`"
+                f"{name}: no image built from its base {base or DEFAULT_BASE}{with_node}: run `rudnik image {name}`"
             )
         return tag
     image = table.get("image")
@@ -79,6 +87,21 @@ def base_of(name: str) -> str | None:
     if base is not None and not isinstance(base, str):
         raise cli.Refused(f"{name}: `from` in {project.SETTINGS} must be a string")
     return base
+
+
+def node_of(name: str) -> str | None:
+    """The Node major the project asks for at origin/main (spec 276): the first number of package.json's engines.node,
+    else of .nvmrc's first line; None when neither names one (`lts/*` names none)."""
+    try:
+        loaded: object = json.loads(project.show(name, "package.json") or "{}")
+    except ValueError:
+        loaded = None
+    engines = loaded.get("engines") if conf.is_table(loaded) else None
+    asked = engines.get("node") if conf.is_table(engines) else None
+    nvmrc = (project.show(name, ".nvmrc") or "").partition("\n")[0]
+    found = NODE_MAJOR.search(asked if isinstance(asked, str) else "")
+    found = found or NODE_MAJOR.search(nvmrc)
+    return found[0] if found else None
 
 
 def gives_gpu() -> bool:

@@ -3,8 +3,9 @@
 
 The fake `claude` runs, for its n-th call on a spec, control/<spec>.build.<n> (else the highest one below) in the tree,
 and keeps its prompt and the status it was called under. The fake `codex` answers a review of a spec from the queue
-control/<spec>.review, one line a call, the last line kept; a spec with no queue is reviewed clean. The `rudnik` the
-loop starts its children by notes each start, and a child of a spec with control/<spec>.die dies with no answer.
+control/<spec>.review, one line a call, the last line kept; a spec with no queue is reviewed clean. Seated as the
+planner too, it answers a stop's ask from the same queue. The `rudnik` the loop starts its children by notes each
+start, and a child of a spec with control/<spec>.die dies with no answer.
 
 The clock: the kit reads it as `time.time()`. A walk with a clock reads it from one file, in this process, in each
 child and in a loop that is a new process, so a wait of 90 seconds passes when the test says so."""
@@ -37,12 +38,13 @@ from test_loop import (  # pyright: ignore[reportImplicitRelativeImport]
     _Box,  # pyright: ignore[reportPrivateUsage]
     _claim,  # pyright: ignore[reportPrivateUsage]
     _end_ours,  # pyright: ignore[reportPrivateUsage]
+    _git,  # pyright: ignore[reportPrivateUsage]
     _ours,  # pyright: ignore[reportPrivateUsage]
     _script,  # pyright: ignore[reportPrivateUsage]
     _until,  # pyright: ignore[reportPrivateUsage]
 )
 
-from rudnik import cli, conf, loop, order
+from rudnik import cli, conf, loop, order, plan
 from rudnik.feature import Feature, Status
 
 SLOTS = 20
@@ -126,6 +128,7 @@ for queue in {control}/*.review; do
     case "$prompt" in
     *"Kit spec $name."*)
         echo "codex $name" >> {calls}
+        printf '%s\\n' "$prompt" >> {control}/"$name".asked
         head -n 1 "$queue"
         if [ "$(wc -l < "$queue")" -gt 1 ]; then
             tail -n +2 "$queue" > "$queue.next" && mv "$queue.next" "$queue"
@@ -222,6 +225,7 @@ class _Walk(_Box):
         mine = tomllib.loads(conf.mine_path().read_text(encoding="utf-8"))
         mine["limits"] = {"slots": SLOTS}
         mine["roles"] = {"build": ["claude"]}
+        mine["review"] = {"spec": False}  # no spec read (spec 264) unless a walk asks
         conf.write_atomic(conf.mine_path(), conf.dump(mine))
         for name in ("PYTHONPATH", MARK):
             monkeypatch.setenv(name, self.env[name])
@@ -334,15 +338,36 @@ def test_a_red_and_a_finding_each_cost_a_round_and_the_fix_lands(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     spec = "001-the-fix-lands"
-    check = f'if [ -e wrong.txt ]; then echo "{WRONG}"; echo "{WRONG_LAST}"; exit 1; fi; test -f feature.txt'
+    mends = "002-the-planner-mends-a-stop"
+    asks = "003-a-second-stop-goes-to-the-user"
+    check = (
+        f'if [ -e wrong.txt ]; then echo "{WRONG}"; echo "{WRONG_LAST}"; exit 1; fi; '
+        "test -f feature.txt || test -f 002.txt"
+    )
     files = {
         "justfile": JUSTFILE,
         ".rudnik.toml": f"check = {json.dumps(check)}\n",
         f"specs/{spec}.md": _spec(spec, "feature.txt"),
-        order.ORDER: f"next 2\n{spec} ready\n",
+        f"specs/{mends}.md": _spec(mends, "002.txt"),
+        f"specs/{asks}.md": _spec(asks, "003.txt"),
+        order.ORDER: f"next 4\n{spec} ready\n{mends} ready\n{asks} ready\n",
     }
     box = _Walk(tmp_path, files, capsys, monkeypatch)
     try:
+        # Codex is the planner too: a builder's stop is put to it before the feature stops.
+        mine = tomllib.loads(conf.mine_path().read_text(encoding="utf-8"))
+        roles = mine.get("roles")
+        assert conf.is_table(roles), mine
+        roles["plan"] = ["codex"]
+        conf.write_atomic(conf.mine_path(), conf.dump(mine))
+
+        # Spec 002's builder stops, the planner's note sends it on, and its next build lands with no `rudnik retry`.
+        # Spec 003's builder stops twice: the planner is asked once, and the second stop is the user's.
+        box.builds(mends, _blocked(BLOCKED_TEXT), _commit("002.txt", "the feature"))
+        box.reviews(mends, '{"note": "write 002.txt as the spec says"}', CLEAN)
+        box.builds(asks, _blocked("the first doubt"), _blocked(BLOCKED_TEXT))
+        box.reviews(asks, '{"note": "go on"}')
+
         # Claude commits a file the check rejects, then the right one, then the finding's fix. Codex has nothing to
         # say of the rejected file, then answers one BUG, then no findings.
         box.builds(
@@ -354,9 +379,23 @@ def test_a_red_and_a_finding_each_cost_a_round_and_the_fix_lands(
         box.reviews(spec, CLEAN, BUG, CLEAN)
         rounds: list[object] = []
 
+        def reads_landed(name: str) -> bool:
+            return (box.line(name) or [""])[0] == "landed"
+
+        def settled(name: str) -> bool:
+            stopped = (box.line(name) or ["", ""])[1:2] == ["stopped"]
+            return reads_landed(name) or (
+                stopped and box.status(name).get("stopped") is not None
+            )
+
         def came() -> bool:
-            line = box.line(spec) or [""]
-            return line[0] == "landed" and not box.folder(spec).exists()
+            # 002 and 003 each landed or stopped: a walk that goes wrong ends as soon as the asserts below can say so.
+            return (
+                reads_landed(spec)
+                and not box.folder(spec).exists()
+                and settled(mends)
+                and settled(asks)
+            )
 
         def walk() -> None:
             _ = box.step()
@@ -367,7 +406,27 @@ def test_a_red_and_a_finding_each_cost_a_round_and_the_fix_lands(
             if box.folder(spec).exists():
                 rounds.append(box.status(spec).get("round"))
 
-        assert _until(came, walk), (rounds, box.line(spec), box.model_calls())
+        assert _until(came, walk), (
+            rounds,
+            [box.line(s) for s in (spec, mends, asks)],
+            box.model_calls(),
+        )
+
+        # Spec 002: the planner's note, ruled for the builder, opened the second build, and the feature landed with
+        # no stop.
+        assert reads_landed(mends), box.line(mends)
+        assert box.records(mends, "stop") == [], box.records(mends, "stop")
+        assert box.called("claude", mends) == 2, box.model_calls()
+        mended = box.prompt(mends, 2)
+        assert mended.startswith(plan.MENDED + "write 002.txt as the spec says"), mended
+
+        # Spec 003: the planner answered its first stop; its second stops it as `blocked` at round 1, the planner
+        # not asked again.
+        held = box.stopped(asks)
+        assert held.get("code") == "blocked" and held.get("round") == 1, held
+        assert _ends_with(box.line(asks), BLOCKED_TEXT), box.line(asks)
+        assert box.called("claude", asks) == 2, box.model_calls()
+        assert box.called("codex", asks) == 1, box.model_calls()
 
         # Each failure brought its words to the next round: the check's last lines, then the finding's claim.
         assert box.called("claude", spec) == 3, box.model_calls()
@@ -393,6 +452,178 @@ def test_a_red_and_a_finding_each_cost_a_round_and_the_fix_lands(
             check=True,
         )
         assert "wrong.txt" not in listed.stdout.split(), listed.stdout
+    finally:
+        _end_ours(box.tmp)
+
+
+def _plan_role(box: _Walk, seats: tuple[str, ...] = ("codex",)) -> None:
+    """Codex is the planner too: a capped turn is put to it once before the feature stops. No seats: no planner."""
+    mine = tomllib.loads(conf.mine_path().read_text(encoding="utf-8"))
+    roles = mine.get("roles")
+    assert conf.is_table(roles), (box.name, mine)
+    roles["plan"] = list(seats)
+    conf.write_atomic(conf.mine_path(), conf.dump(mine))
+
+
+def test_a_third_round_goes_to_the_planner_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = "001-a-third-finding-is-mended"
+    empty = "002-a-third-empty-build-asks-the-user"
+    red = "003-a-mended-feature-stops-at-its-next-cap"
+    specs = {found: "001.txt", empty: "002.txt", red: "003.txt"}
+    files = {
+        "justfile": JUSTFILE,
+        ".rudnik.toml": f"check = {json.dumps('test ! -f 003.txt')}\n",
+        order.ORDER: "next 4\n" + "".join(f"{s} ready\n" for s in specs),
+    }
+    for spec, file in specs.items():
+        files[f"specs/{spec}.md"] = _spec(spec, file)
+    box = _Walk(tmp_path, files, capsys, monkeypatch)
+    try:
+        _plan_role(box)
+
+        # 001: three rounds of a finding; the third goes to the planner, whose note sends a fourth build that lands.
+        box.builds(
+            found,
+            *(_commit("001.txt", t) for t in ("one", "two", "three")),
+            _commit("001.txt", FIXED),
+        )
+        box.reviews(found, BUG, BUG, BUG, '{"note": "say it was fixed"}', CLEAN)
+        # 002: three builds with no commit; the planner asks the user, and the feature stops.
+        box.builds(empty, NOTHING)
+        box.reviews(empty, '{"question": "which file should it write?"}')
+        # 003: red every round; the planner's note buys one more build, whose red stops it at its next cap.
+        box.builds(
+            red, *(_commit("003.txt", t) for t in ("one", "two", "three", "four"))
+        )
+        box.reviews(red, CLEAN, CLEAN, CLEAN, '{"note": "go on"}', CLEAN)
+
+        def settled(name: str) -> bool:
+            words = box.line(name) or ["", ""]
+            stopped = words[1:2] == ["stopped"]
+            return words[0] == "landed" or (
+                stopped and box.status(name).get("stopped") is not None
+            )
+
+        assert _until(lambda: all(settled(s) for s in specs), box.step), (
+            [box.line(s) for s in specs],
+            box.model_calls(),
+        )
+
+        # 001: the planner's note on the third finding, ruled for the builder, opened a fourth build, and it landed
+        # with no stop, at round 2.
+        assert (box.line(found) or [""])[0] == "landed", box.line(found)
+        assert box.records(found, "stop") == [], box.records(found, "stop")
+        assert box.called("claude", found) == 4, box.model_calls()
+        assert box.called("codex", found) == 5, box.model_calls()
+        mended = box.prompt(found, 4)
+        assert mended.startswith(plan.MENDED + "say it was fixed"), mended
+        asked = (box.control / f"{found}.asked").read_text(encoding="utf-8")
+        assert "ROUNDS: " in asked, asked
+        assert CLAIM in asked.split("ROUNDS: ", 1)[1], asked
+        [landed] = box.records(found, "landed")
+        assert landed["rounds"] == 2, landed
+
+        # 002: the planner was asked once and asked the user back; its question ends the stop's words.
+        held = box.stopped(empty)
+        assert held.get("code") == "no-commit" and held.get("round") == 2, held
+        assert _ends_with(
+            box.line(empty), "(the planner asks: which file should it write?)"
+        ), box.line(empty)
+        assert box.called("claude", empty) == 3, box.model_calls()
+        assert box.called("codex", empty) == 1, box.model_calls()
+        assert "mend" not in box.status(empty), box.status(empty)
+
+        # 003: mended once, then red at its cap again: it stops as `rounds` at round 2, the planner not asked twice.
+        held = box.stopped(red)
+        assert held.get("code") == "rounds" and held.get("round") == 2, held
+        assert box.called("claude", red) == 4, box.model_calls()
+        assert box.called("codex", red) == 5, box.model_calls()
+        assert len(box.records(red, "stop")) == 1, box.records(red, "stop")
+    finally:
+        _end_ours(box.tmp)
+
+
+def test_the_last_rounds_findings_land_as_a_spec_of_their_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left = "001-findings-are-left-to-a-spec"
+    severe = "002-a-security-finding-is-never-left"
+    follow = "003-001-review-left"
+    files = {
+        "justfile": JUSTFILE,
+        ".rudnik.toml": f"check = {json.dumps('true')}\n",
+        f"specs/{left}.md": _spec(left, "feature.txt"),
+        f"specs/{severe}.md": _spec(severe, "002.txt"),
+        order.ORDER: f"next 3\n{left} ready\n{severe} ready\n",
+    }
+    box = _Walk(tmp_path, files, capsys, monkeypatch)
+    try:
+        _plan_role(box)
+
+        # 001: a finding every round; the third goes to the planner, whose note buys a fourth build, and its review
+        # still names the finding.
+        box.builds(
+            left, *(_commit("feature.txt", t) for t in ("one", "two", "three", "four"))
+        )
+        box.reviews(left, BUG, BUG, BUG, '{"note": "go on"}', BUG)
+
+        # One tick takes both; 002 is walked by hand to its last round, mended, green on its head: a SECURITY
+        # finding is never left to a spec, and it stops as `rounds`, as before.
+        _ = box.step()
+        _ = _claim(box, left)
+        _ = _claim(box, severe)
+        f = box.feature(severe)
+        head = "feed" * 10
+        with f.hold() as status:
+            status["step"] = "gated"
+            status["round"] = 2
+            status["mended"] = "red"
+            status["head"] = head
+            status["gated"] = {"verdict": "green", "head": head}
+        loop.settle(
+            f, f"findings feature.txt:1 SECURITY {CLAIM} (a reader of feature.txt)"
+        )
+        held = box.stopped(severe)
+        assert held.get("code") == "rounds" and held.get("round") == 2, held
+        assert "reviewed" not in f.status, f.status
+
+        # 001 walks until it lands or stops.
+        def settled() -> bool:
+            words = box.line(left) or ["", ""]
+            return words[0] == "landed" or (
+                words[1:2] == ["stopped"]
+                and box.status(left).get("stopped") is not None
+            )
+
+        assert _until(settled, box.step), (box.line(left), box.model_calls())
+
+        # The last round's findings landed with it, at round 2, no stop, the planner asked once.
+        assert (box.line(left) or [""])[0] == "landed", (
+            box.line(left),
+            box.status(left) if box.folder(left).exists() else None,
+        )
+        assert box.records(left, "stop") == [], box.records(left, "stop")
+        assert box.called("claude", left) == 4, box.model_calls()
+        assert box.called("codex", left) == 5, box.model_calls()
+        [landed] = box.records(left, "landed")
+        assert landed["rounds"] == 2, landed
+        commit = landed.get("commit")
+        assert isinstance(commit, str), landed
+
+        # The landing commit itself adds the findings as a ready spec of their own.
+        remote = ("--git-dir", str(box.remote))
+        lines = order.Order(_git(*remote, "show", f"{commit}:{order.ORDER}")).specs()
+        assert lines.get(follow) == ["ready"], lines
+        assert (lines.get(left) or [""])[0] == "landed", lines
+        assert (lines.get(severe) or ["", ""])[1] == "stopped", lines
+        text = _git(*remote, "show", f"{commit}:specs/{follow}.md")
+        assert text.startswith(f"# {left}'s review, after it landed"), text
+        assert "feature.txt:1 BUG " + CLAIM in text, text
+        assert "## Files\n- feature.txt" in text, text
+        message = _git(*remote, "log", "-1", "--format=%B", commit)
+        assert "Reviewed-By: none: the findings it left are a spec" in message, message
     finally:
         _end_ours(box.tmp)
 
@@ -456,6 +687,12 @@ def test_a_stop_names_its_cause(
             loop.settle(f, "built")
             assert f.status.get("step") == "gated", f.status
         loop.settle(f, "red x")
+        # A seat can plan (the shipped ranks), so the third red goes to the planner first; the next red stops it.
+        assert f.status.get("mend") == "rounds red x" and "stopped" not in f.status, (
+            f.status
+        )
+        loop.settle(f, "built")
+        loop.settle(f, "red x")
         held = box.stopped(red)
         assert held.get("code") == "rounds" and held.get("round") == 2, held
         assert f.status.get("round") == 2, f.status
@@ -463,6 +700,9 @@ def test_a_stop_names_its_cause(
         assert words is not None and words[:3] == [BOX, "stopped", _claim_of(f)], words
         assert _ends_with(words, "red x"), words
         assert _one_stop(box, red, _claim_of(f)).get("round") == 2
+        assert "mend" not in f.status, f.status
+        # `[roles] plan = []` turns the mend off: the children's stops below come at their caps.
+        _plan_role(box, ())
 
         # `settle` at gated: `raised` twice is gated again at the same round; a green starts the count again,
         # a failed does not, and the third raised since the green stops as `no-verdict`.
@@ -582,6 +822,44 @@ def test_a_stop_names_its_cause(
             box.starts.read_text("utf-8")
         )
         assert [box.started(s) for s in settled] == [0, 0, 0]
+    finally:
+        _end_ours(box.tmp)
+
+
+def test_a_mend_left_pending_holds_no_later_turn(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = "001-a-build-dies-before-its-mend"
+    files = {
+        "justfile": JUSTFILE,
+        ".rudnik.toml": f"check = {json.dumps('true')}\n",
+        f"specs/{spec}.md": _spec(spec, "001.txt"),
+        order.ORDER: f"next 2\n{spec} ready\n",
+    }
+    box = _Walk(tmp_path, files, capsys, monkeypatch)
+    try:
+        _plan_role(box)
+        _ = box.step()
+        claim = _claim(box, spec)
+
+        # A red at round 2 meets the cap: the turn hands it to the next build round as a mend, and stops nothing.
+        f = box.feature(spec)
+        with f.hold() as status:
+            status["step"] = "gated"
+            status["round"] = 2
+        loop.settle(f, "red x")
+        status = f.status
+        assert status.get("step") == "building" and status.get("round") == 2, status
+        assert status.get("mend") == "rounds red x", status
+        assert status.get("stopped") is None, status
+
+        # Its build child died before `build.round` took the mend: the pending mend holds no turn of this settle,
+        # so the round meets its cap again, finds it mended, and stops; the stop drops the mend.
+        loop.settle(f, "failed the step died")
+        held = box.stopped(spec)
+        assert held.get("code") == "rounds" and held.get("round") == 2, held
+        assert held.get("claim") == claim, held
+        assert "mend" not in f.status, f.status
     finally:
         _end_ours(box.tmp)
 

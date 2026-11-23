@@ -1,0 +1,1 @@
+rudnik +20 a Mac box read from its container VM, and doctor asks it no Linux fix

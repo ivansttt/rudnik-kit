@@ -5,12 +5,14 @@ that moved in between refuses the push.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
 from rudnik import cli, conf, feature, gate, order, project
+from rudnik.ledger import CAPS
 
 GIT_SECONDS = 120
 IDENTITY = gate.MERGE_IDENTITY
@@ -28,6 +30,25 @@ CONTINUATION = (" ", "\t")
 # What git push says when the remote's main is not the main the lease names, or not an ancestor.
 MOVED = (*order.MOVED, "(stale info)")
 LANDING, LEASE_HOURS = "refs/rudnik/landing", 3  # a lease this old reads free (186)
+# A model review's BUG or BLOAT (review._brief) may be left to a spec; a judge's line, SECURITY or DATA-LOSS never is.
+LEAVES, SEVERE = re.compile(r"findings \S+ (BUG|BLOAT) "), (" SECURITY ", " DATA-LOSS ")
+# Where a left finding points (review._brief): `<file>:<line>`, or `<file>` alone when its line is null.
+PLACES = re.compile(r"(\S+?)(?::\d+)? (?:BUG|BLOAT|NOTE) ")
+LEFT_BY = "none: the findings it left are a spec"  # the landing's Reviewed-By
+LEFT = """# {spec}'s review, after it landed
+
+## What
+{spec} landed on its last round with a green gate, after the planner's note; its review still named these findings.
+Fix each, and every case of its flaw:
+
+{left}
+
+## Acceptance
+- [ ] Each finding above is gone, shown by a test that fails on main before the fix.
+
+## Files
+{files}
+"""
 At = tuple[str, dict[str, str], str, str]  # url, env, main and the landing ref read
 
 
@@ -169,25 +190,54 @@ def _not_judged(status: feature.Status, main: str, head: str) -> str | None:
     return None
 
 
+def left(f: feature.Feature, said: str) -> bool:
+    """Whether a review's findings land with f, to be a ready spec of their own (`_commit`): at its last round, the
+    planner's mend spent, the gate green on its head, the first finding a model review's BUG or BLOAT and none
+    SECURITY or DATA-LOSS."""
+    with f.hold() as status:
+        at, head = status.get("round"), status.get("head")
+        gated = _table(status.get("gated"))
+        last = isinstance(at, int) and at + 1 >= CAPS["rounds"] and "mended" in status
+        green = (gated.get("verdict"), gated.get("head")) == ("green", head)
+        severe = any(word in said for word in SEVERE)
+        if not (last and green and LEAVES.match(said)) or severe:
+            return False
+        rest = said.partition(" ")[2]
+        status["reviewed"] = {"head": head, "model": LEFT_BY, "left": rest}
+    return True
+
+
 def _commit(f: feature.Feature, status: feature.Status, main: str, head: str) -> str:
-    """The landing commit in f.repo: the gate's merge tree with main's order line landed; order.Lost when not ours."""
+    """The landing commit in f.repo: the gate's merge tree with main's order line landed, and
+    the spec of the findings it leaves (`left`) added; order.Lost when not ours."""
     shown = _raw(f.repo, "cat-file", "blob", f"{main}:{order.ORDER}")
     if shown.returncode != 0:
         raise cli.Refused(f"{main} in {f.repo} has no {order.ORDER}")
     line = order.Order(_text(shown.stdout))
     line.land(f.spec, head[:SHORT], str(status.get("claim")))
-    written = _raw(f.repo, "hash-object", "-w", "--stdin", stdin=_bytes(line.text()))
-    if written.returncode != 0:
-        raise cli.Refused(f"git hash-object in {f.repo}: {_text(written.stderr)}")
-    blob = _text(written.stdout).strip()
+    reviewed = _table(status.get("reviewed"))
+    files: dict[str, str] = {}
     gated = _table(status.get("gated"))
+    if isinstance(found := reviewed.get("left"), str):
+        name = line.add(f"{f.spec.split('-', 1)[0]}-review-left")
+        tree = _out(
+            f.repo, "ls-tree", "-r", "--name-only", f"{gated.get('merge')}^{{tree}}"
+        )
+        paths = sorted(set(tree.splitlines()).intersection(PLACES.findall(found)))
+        listed = "\n".join(f"- {path}" for path in paths) or "-"
+        text = LEFT.format(spec=f.spec, left=found.strip(), files=listed)
+        files[f"specs/{name}.md"] = text
+    files[order.ORDER] = line.text()
     with tempfile.TemporaryDirectory() as scratch:
         index = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
         _ = _out(f.repo, "read-tree", f"{gated.get('merge')}^{{tree}}", env=index)
-        entry = f"100644,{blob},{order.ORDER}"
-        _ = _out(f.repo, "update-index", "--add", "--cacheinfo", entry, env=index)
+        for path, text in files.items():
+            written = _raw(f.repo, "hash-object", "-w", "--stdin", stdin=_bytes(text))
+            if written.returncode != 0:
+                raise cli.Refused(f"git hash-object: {_text(written.stderr)}")
+            entry = f"100644,{_text(written.stdout).strip()},{path}"
+            _ = _out(f.repo, "update-index", "--add", "--cacheinfo", entry, env=index)
         tree = _out(f.repo, "write-tree", env=index)
-    reviewed = _table(status.get("reviewed"))
     message = "\n".join(
         [
             f"Land {f.spec}",

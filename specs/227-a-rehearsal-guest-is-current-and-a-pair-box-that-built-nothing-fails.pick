@@ -1,0 +1,24 @@
+records ace486e364cd9f03a54b69d40c04265463b90419
+tests/test_add.py  its record names tests/test_module_budget.py
+tests/test_beat.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_board.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_build.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_demo.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_doctor.py  its record names tests/test_module_budget.py
+tests/test_doctor_misses.py  its record names tests/test_module_budget.py
+tests/test_gate.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_gpu.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_hand.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_land.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_land_edges.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_ledger_contract.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_lock_freeze.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_loop.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_module_budget.py  the spec names it
+tests/test_plan.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_plan_tick.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_plan_verb.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_privacy.py  its record names tests/test_module_budget.py
+tests/test_rehearse.py  the spec names it
+tests/test_report.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md
+tests/test_stops.py  its record names specs/227-a-rehearsal-guest-is-current-and-a-pair-box-that-built-nothing-fails.md

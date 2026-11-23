@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 from pathlib import Path
 
@@ -97,9 +98,11 @@ def test_add_brings_a_project_in_and_proposes_its_check(
 
     cli = importlib.import_module("rudnik.cli")
     project = importlib.import_module("rudnik.project")
+    add = importlib.import_module("rudnik.verbs.add")
     state = tmp_path / "state"
 
-    # A remote with a justfile whose `check` recipe is there: one commit brings `.rudnik.toml` and `specs/ORDER.md`.
+    # A remote with a justfile whose `check` recipe is there: one commit brings `.rudnik.toml`, `specs/ORDER.md`
+    # and every skill of the table (spec 225 the spec skill, spec 244 the plan skill), each its text the kit's own.
     just = Path(kit.remote(tmp_path, {"justfile": JUSTFILE}))
     name = _name(just)
     before = _main(env, just)
@@ -121,7 +124,16 @@ def test_add_brings_a_project_in_and_proposes_its_check(
         "-r",
         "main",
     ).splitlines()
-    assert sorted(changed) == [".rudnik.toml", "specs/ORDER.md"], changed
+    assert sorted(changed) == [*sorted(add.SKILLS), ".rudnik.toml", "specs/ORDER.md"], (
+        changed
+    )
+    for path, source in add.SKILLS.items():
+        assert _show(env, just, path) == source.read_text(encoding="utf-8").strip()
+    assert "rudnik-plan" in _show(env, just, ".claude/skills/rudnik-plan/SKILL.md")
+    # The plan skill the kit ships is the spec's 37 lines, named rudnik-plan on its second.
+    plan_skill = (ROOT / "rudnik" / "plan-skill.md").read_text(encoding="utf-8")
+    assert len(plan_skill.splitlines()) == 37, plan_skill
+    assert plan_skill.splitlines()[1] == "name: rudnik-plan", plan_skill
     assert tomllib.loads(_show(env, just, ".rudnik.toml"))["check"] == "just check"
     assert "next 1" in _show(env, just, "specs/ORDER.md").splitlines()
 
@@ -255,10 +267,23 @@ def test_add_brings_a_project_in_and_proposes_its_check(
     # Asked, and answered `n`: the files are named, the question asked, and nothing pushed.
     no = Path(kit.remote(tmp_path, {"justfile": JUSTFILE}))
     no_before = _main(env, no)
-    _, said = _add(cli, capsys, monkeypatch, str(no), stdin="n\n")
+    code, said = _add(cli, capsys, monkeypatch, str(no), stdin="n\n")
+    assert code == 0, said
     assert QUESTION in said, said
     assert ".rudnik.toml" in said and "specs/ORDER.md" in said, said
+    assert all(path in said for path in add.SKILLS), said
     assert _main(env, no) == no_before
+
+    # Asked with no terminal: stdin ends before any answer, so add is refused, says nothing was pushed and
+    # names --yes, and the remote's main stays where it was.
+    remote = Path(kit.remote(tmp_path, {"justfile": JUSTFILE}))
+    remote_before = _main(env, remote)
+    code, said = _add(cli, capsys, monkeypatch, str(remote))
+    assert code == cli.EXIT_REFUSED, said
+    assert QUESTION in said, said
+    assert "--yes" in said, said
+    assert "nothing pushed" in said, said
+    assert _main(env, remote) == remote_before
 
     # A token file of mode 600: env gives git the header for the remote's host alone, in configuration variables.
     _git(
@@ -312,6 +337,21 @@ def test_add_brings_a_project_in_and_proposes_its_check(
     origin = _git(two, "-C", str(npm_clone), "config", "--get", "remote.origin.url")
     assert origin == npm_url, origin
     assert _main(env, npm) == npm_before, "the receiving box pushes nothing"
+
+    # Removed from this box, it stays off it: the announcement on the `just` remote still stands, but the tick
+    # passes the removed mark by and clones nothing (spec 248). An add by hand clears the mark and brings it back.
+    removed = tmp_path / "two" / "state" / _name(npm) / "removed"
+    _ = capsys.readouterr()
+    assert cli.main(["remove", _name(npm)]) == 0, capsys.readouterr()
+    assert removed.is_file(), list(removed.parent.iterdir())
+    code = cli.main(["run", "--once"])
+    said = capsys.readouterr()
+    assert code == 0, said
+    assert project.projects() == [name], (project.projects(), said.err)
+    code, said = _add(cli, capsys, monkeypatch, npm_url, "--yes")
+    assert code == 0, said
+    assert _name(npm) in project.projects(), (project.projects(), said)
+    assert not removed.exists(), said
 
 
 def _announcing_home(
@@ -466,3 +506,41 @@ def test_an_announcement_to_the_shared_http_endpoint_at_its_default_port_is_brou
     refused = importlib.import_module("rudnik.cli").Refused
     with pytest.raises(refused, match="tokens/widget"):
         add.receive(f"https://{HOST}:80/widget.git", held)
+
+
+def test_a_tick_beside_a_remove_waits_for_the_clones_lock_and_then_passes_the_mark_by(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kit = importlib.import_module("kit")
+    announced = Path(kit.remote(tmp_path, {"justfile": JUSTFILE}))
+    _, held = _announcing_home(tmp_path, capsys, monkeypatch, f"file://{announced}")
+    conf = importlib.import_module("rudnik.conf")
+    project = importlib.import_module("rudnik.project")
+    spread = importlib.import_module("rudnik.ticks.spread")
+    name = _name(announced)
+    clone = project.main(name)
+    clone.parent.mkdir(parents=True)
+    finished: list[bool] = []
+
+    def tick() -> None:
+        spread.tick(held)
+        finished.append(True)
+
+    # A remove holds the clone's lock from its mark to its delete (spec 248): a spread tick started beside it
+    # waits for that lock before it decides to clone, and its mark lands while the tick waits.
+    _ = capsys.readouterr()
+    with conf.locked(clone):
+        ticking = threading.Thread(target=tick, daemon=True)
+        ticking.start()
+        ticking.join(timeout=3)
+        assert ticking.is_alive(), "the tick clones only under the clone's lock"
+        assert not clone.exists()
+        (conf.state_dir() / name / "removed").write_text("", encoding="utf-8")
+    ticking.join(timeout=60)
+    said = capsys.readouterr()
+    assert finished == [True], said.err
+    assert not clone.exists(), said.err
+    assert project.projects() == [held], project.projects()
+    assert name not in said.err, "nothing is said for a removed project"

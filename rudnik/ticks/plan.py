@@ -2,14 +2,14 @@
 
 The cut is a child, `rudnik plan <project>`, in its own process group: cutting is a model call of minutes, and a tick
 never waits. Its record, the file `cut` in the project's state folder, is written before the child exists, so a loop
-that dies in a start leaves a record, never a running cut with none. A project with no PLAN.md gets neither.
+that dies in a start leaves a record, never a running cut with none. With no PLAN.md only a split (spec 255) runs.
 """
 
 import json
 import subprocess
 from pathlib import Path
 
-from rudnik import conf, loop, order, plan, project
+from rudnik import conf, loop, order, plan, project, split
 
 RECORD = "cut"
 CUT_LOG = "cut.log"
@@ -25,8 +25,9 @@ def tick(name: str) -> None:
     whose specs landed. A `ps` that fails starts no cut and raises, after the lines are ticked."""
     _started[:] = [child for child in _started if child.poll() is None]
     text = project.show(name, plan.PLAN)
-    if text is None:
+    if text is None and split.due(name) is None:
         return
+    text = text or ""
     try:
         _cut(name, text)
     finally:
@@ -35,8 +36,9 @@ def tick(name: str) -> None:
 
 def _cut(name: str, text: str) -> None:
     """Start `rudnik plan <project>` when the plan has a line to cut, a slot is free, two families are here and no
-    cut of the project runs: the record read, the start and the record written under one lock."""
-    if plan.first_line(text) is None or loop.free_slots(name) <= 0:
+    cut of the project runs: the record read, the plan read again, the start and the record written under one lock."""
+    due = plan.first_line(text) is not None or split.due(name) is not None
+    if not due or loop.free_slots(name) <= 0:
         return
     if not loop.two_families():
         return
@@ -44,7 +46,10 @@ def _cut(name: str, text: str) -> None:
     record.parent.mkdir(parents=True, exist_ok=True)
     with conf.locked(record):
         listing = loop.ps_listing()
-        if not _runs(name, record, listing):
+        # read again after the listing: a cut that ended since `tick` read the plan left its mark in origin/main
+        fresh = project.show(name, plan.PLAN)
+        line = None if fresh is None else plan.first_line(fresh)
+        if not _runs(name, record, listing) and (line or split.due(name)):
             _start(name, record)
 
 

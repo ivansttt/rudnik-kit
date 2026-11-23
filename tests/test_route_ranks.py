@@ -17,7 +17,7 @@ def test_a_roles_list_in_the_users_configuration_replaces_the_shipped_one_whole(
     )
     ranks = route.load_ranks()
     assert ranks["review"] == ["kimi"]
-    assert ranks["build"] == ["claude", "codex", "kimi", "deepseek"]
+    assert ranks["build"] == ["claude", "codex", "gemini", "kimi", "deepseek"]
 
 
 def test_a_roles_list_that_is_not_seat_names_is_refused(

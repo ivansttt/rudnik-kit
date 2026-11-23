@@ -11,6 +11,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import ModuleType
 from typing import NamedTuple, cast
 
 import pytest
@@ -21,7 +22,7 @@ if str(HERE) not in sys.path:
 
 import kit  # pyright: ignore[reportImplicitRelativeImport]
 
-from rudnik import build, cli, feature, project, role
+from rudnik import build, cli, conf, feature, plan, project, role, route
 
 NAME = "frozen-project"
 SPEC = "07-the-frozen-test"
@@ -96,6 +97,8 @@ def _setup(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
         monkeypatch.delenv(name)
     for name, value in kit.home(tmp).items():
         monkeypatch.setenv(name, value)
+    # No spec read (spec 264): the faked role.ask below answers the build role alone.
+    conf.write_atomic(conf.mine_path(), "[review]\nspec = false\n")
     remote = kit.remote(
         tmp,
         {
@@ -360,3 +363,75 @@ def test_a_mend_that_leaves_a_conflict_keeps_the_first_head(
     conflict = CONFLICT_LINE.replace(FROZEN, other)
     assert s.judge(NAME, SPEC, s.tree, base, mended) == ([conflict], [])
     assert (answer, f.status["head"]) == ("built", first)
+
+
+def test_a_builders_dispute_of_a_locked_test_is_heard_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A builder of a locked spec writes BLOCKED: a family that did not build hears it once. `keep` rules its why and the
+    round goes on with no mend; a second BLOCKED goes to the planner's mend unheard; with the hearing undone, `lift`
+    leaves the BLOCKED to the mend."""
+    s = _setup(tmp_path.resolve(), monkeypatch)
+    base = _git(s.tree, "rev-parse", "main")
+    f = feature.start(NAME, SPEC, base, "claim")
+    _ = _git(f.repo, "fetch", "-q", str(s.tree), f"+built:refs/heads/{SPEC}")
+    with f.hold() as status:
+        status["set_up"] = True
+    claim = "test_frozen_answers_forty_two asks for 42 and the spec for 41"
+    verdicts = [("keep", "the spec says frozen.answer() answers 42"), ("lift", "no")]
+    hearings: list[tuple[str, tuple[str, ...]]] = []
+    mends: list[str] = []
+
+    def asked(name: str, prompt: str, **passed: object) -> role.Result:
+        if name == "review":
+            hearings.append((prompt, cast(tuple[str, ...], passed["authors"])))
+            verdict, why = verdicts.pop(0)
+            answer: dict[str, object] = {"verdict": verdict, "why": why}
+            return role.Result("ok", answer=answer, family="openai")
+        assert name == "build", name
+        cast(Callable[[route.Choice], None], passed["started"])(
+            route.Choice("claude", "kit-model", "anthropic")
+        )
+        (f.tree / feature.HANDOFF).mkdir(parents=True, exist_ok=True)
+        _ = (f.tree / feature.HANDOFF / build.BLOCKED).write_text(claim + "\n")
+        return role.Result("ok", seat="claude", model="kit-model", family="anthropic")
+
+    def mended(f: feature.Feature, why: str, *rest: str) -> str:
+        mends.append(why)
+        return f"blocked {why}"
+
+    monkeypatch.setattr(role, "ask", asked)
+    monkeypatch.setattr(build, "give", lambda f: None)
+    monkeypatch.setattr(build, "take", lambda f: None)
+    monkeypatch.setattr(plan, "mend", mended)
+    lock = _found_lock()
+
+    # Kept: the why is the builder's ruling, the BLOCKED set aside, and the round ends as one with no commit.
+    assert build.round(f) == "failed the round left no new commit"
+    assert len(hearings) == 1 and mends == [], (hearings, mends)
+    prompt, authors = hearings[0]
+    assert claim in prompt and FROZEN in prompt and SPEC_TEXT.strip() in prompt, prompt
+    assert authors == ("anthropic",), authors
+    assert f.status["heard"] == "keep: the spec says frozen.answer() answers 42"
+    rulings = cast(list[str], f.status["rulings"])
+    assert rulings[-1] == lock.KEPT + "the spec says frozen.answer() answers 42", (
+        rulings
+    )
+    assert feature.handed(f, build.BLOCKED, build.BLOCKED_CAP_BYTES) is None
+
+    # Heard once: the next BLOCKED goes to the mend as before, and no one hears it.
+    assert build.round(f) == f"blocked {claim}"
+    assert len(hearings) == 1 and mends == [claim], (hearings, mends)
+
+    # Lifted: the BLOCKED stays and goes to the mend; the hearing is kept in the status.
+    with f.hold() as status:
+        _ = status.pop("heard")
+    assert build.round(f) == f"blocked {claim}"
+    assert len(hearings) == 2 and mends == [claim, claim], (hearings, mends)
+    assert f.status["heard"] == "lift: no"
+
+
+def _found_lock() -> ModuleType:
+    """The lock plug-in's freeze module, as its `rudnik.judges` entry point loads it."""
+    found = [entry for entry in cli.plugins(cli.PLUGIN_JUDGES) if entry.name == "lock"]
+    return cast(ModuleType, found[0].load())

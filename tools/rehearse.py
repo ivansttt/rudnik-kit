@@ -43,6 +43,7 @@ from rehearse_stage import (  # pyright: ignore[reportImplicitRelativeImport]
 )
 from rehearse_vm import (  # pyright: ignore[reportImplicitRelativeImport]
     RUNNER,
+    SSH_RETRY_SECONDS,
     TASK,
     Vm,
     _boot,
@@ -62,6 +63,36 @@ INTERRUPTED = "interrupted before every system was rehearsed"
 # Where `rudnik demo` puts its remote and where Rudnik keeps its ledgers (rudnik/verbs/demo.py, rudnik/conf.py), under the home.
 DEMO_REMOTE = "rudnik-demo/rudnik-demo.git"
 STATE = ".local/state/rudnik"
+UPGRADE = {  # spec 227: each system's own upgrade (a pair's arch-1 and arch-2 are Arch)
+    "ubuntu": "sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get -yq upgrade",
+    "fedora": "sudo dnf -yq upgrade",
+    "arch": "sudo pacman -Syu --noconfirm",
+}
+BOOT_ID = "cat /proc/sys/kernel/random/boot_id"
+
+
+def _quiet(vm: Vm, command: str, until: float) -> str:
+    try:  # nothing while the guest reboots (the connection drops, is refused or hangs) or past the deadline
+        return vm.ssh(command, min(60, until - time.monotonic()), check=False).strip()
+    except Setup:
+        return ""
+
+
+def _current(vm: Vm, until: float, upgrade: str) -> None:
+    """The guest up to date as cloud-init keeps a box, within the setup deadline; when that took its kernel's modules,
+    rebooted and waited for under a new boot id (the old sshd may answer once more with the old one)."""
+    kept = f"test -d /usr/lib/modules/$(uname -r) && echo kept || {BOOT_ID}"
+    try:  # one call: the last line says the running kernel's modules are kept, else the boot id
+        said = vm.ssh(f"{upgrade} || exit 1; {kept}", until - time.monotonic())
+    except Setup as err:
+        raise Setup(f"the guest's upgrade `{upgrade}` failed: {err}") from err
+    if (old := said.strip().rpartition("\n")[2]) != "kept":
+        _ = _quiet(vm, "sudo systemctl reboot", until)
+        while _quiet(vm, BOOT_ID, until) in ("", old):
+            if time.monotonic() > until:
+                raise Setup("the guest did not come back from its reboot in time")
+            time.sleep(SSH_RETRY_SECONDS)
+        _ready(vm, until)  # the new boot's cloud-init
 
 
 def _collect(
@@ -87,14 +118,13 @@ def _collect(
     else:
         _judge_session(system, readme.splitlines(), code, transcript, deadline)
     with tempfile.TemporaryDirectory(prefix="rudnik-evidence-") as evidence:
-        vm.scp([vm.remote(DEMO_REMOTE)], f"{evidence}/origin.git", check=False)
-        vm.scp([vm.remote(STATE)], f"{evidence}/state", check=False)
+        vm.scp([vm.remote(DEMO_REMOTE), vm.remote(STATE)], evidence, check=False)
         _judge_landing(system, Path(evidence), start)
 
 
-def _remove(box: str) -> None:
+def _remove(*boxes: str) -> None:
     _ = _run(
-        ["podman", "rm", "-f", "-t", "0", "--ignore", box],
+        ["podman", "rm", "-f", "-t", "0", "--ignore", *boxes],
         timeout=CLEANUP_SECONDS,
         check=False,
     )
@@ -121,6 +151,7 @@ def _rehearse(
             _boot(system, vm)
             _ready(vm, until)
             _space(vm)
+            _current(vm, until, UPGRADE[system.name.split("-")[0]])
             _prepare(vm, staged)
         _collect(vm, system, staged, readme, deadline, here, stop)
     except Setup as err:
@@ -129,14 +160,12 @@ def _rehearse(
         system.interrupted = True
         system.reasons.append("the rehearsal was interrupted before the session")
     finally:
-        # Each step also when the one before it times out or is interrupted; removing one never created is harmless.
+        # The folder also when the removal times out or is interrupted; removing one never created is harmless. Both
+        # containers go in one call: a podman process a system less.
         try:
-            _remove(vm.box)
+            _remove(vm.box, f"{vm.box}-prep")
         finally:
-            try:
-                _remove(f"{vm.box}-prep")
-            finally:
-                shutil.rmtree(vm.run, ignore_errors=True)
+            shutil.rmtree(vm.run, ignore_errors=True)
     system.interrupted = system.interrupted or stop.requested
     return system
 
@@ -176,13 +205,12 @@ def _section(s: System) -> list[str]:
         f"## {s.name}: {s.cloud.label}",
         "",
         f"- Image: {s.cloud.folder}/{s.cloud.image}, sha256 {s.base_sha or 'not resolved'}",
-    ]
-    rows += [
         f"- Transcript: {s.transcript or 'none'}",
         f"- Verdict: {'FAIL' if s.reasons else 'PASS'}",
         f"- Final message: {_quoted(s.final)}",
     ]
-    rows += [f"- The plan line was cut into: {', '.join(s.specs) or 'no spec found'}"]
+    cut = ", ".join(s.specs) or "no spec found"
+    rows += [] if s.task else [f"- The plan line was cut into: {cut}"]
     rows += [f"- note: {n}" for n in s.notes]
     rows += [
         f"- {x}"

@@ -14,6 +14,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,7 +25,7 @@ if str(HERE) not in sys.path:
 import kit
 from test_sandbox import Runtime, _removes, _sub
 
-from rudnik import conf, sandbox
+from rudnik import conf, sandbox, sweep
 
 OWNER = "rudnik.owner"
 IMAGE = "rudnik:test"
@@ -293,7 +294,9 @@ def test_a_container_whose_owner_is_gone_is_ended_before_the_next_starts(
     assert runtime.calls() == []
 
 
-def test_a_dead_owners_client_is_killed_before_the_listing(box: Path) -> None:
+def test_a_dead_owners_client_is_killed_before_the_listing(
+    box: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime = Watched(box)
     # `& wait` keeps sh itself running with the label in its argv: a lone `sleep` would be exec'd in sh's place.
     script = f"sleep {LONG} & wait"
@@ -308,6 +311,7 @@ def test_a_dead_owners_client_is_killed_before_the_listing(box: Path) -> None:
         stdin=subprocess.DEVNULL,
         start_new_session=True,
     )
+    orphans = [orphan]
     try:
         runtime.watch(orphan.pid, own.pid)
         runtime.seed({})
@@ -322,10 +326,131 @@ def test_a_dead_owners_client_is_killed_before_the_listing(box: Path) -> None:
         # A client of this living process is left alone.
         assert own.poll() is None
         assert all(one[str(own.pid)] for one in seen), seen
+
+        # The same case on a Python without os.pidfd_open (some managed CPython builds): the client still ends.
+        monkeypatch.delattr(os, "pidfd_open", raising=False)
+        second = subprocess.Popen(
+            ["sh", "-c", script, "x", "--label", f"{OWNER}={dead_owner}"],
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        orphans.append(second)
+        runtime.watch(second.pid, own.pid)
+        runtime.seed({})
+        before = len(runtime.seen())
+
+        assert sandbox.sweep() == []
+
+        assert second.wait(timeout=WAIT_SECONDS) == -signal.SIGKILL
+        seen = runtime.seen()[before:]
+        assert seen, runtime.calls()
+        assert all(not one[str(second.pid)] for one in seen), seen
+        assert own.poll() is None
+        assert all(one[str(own.pid)] for one in seen), seen
     finally:
-        for process in (orphan, own):
+        for process in (*orphans, own):
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             _ = process.wait()
+
+
+def test_the_pidless_watch_never_sleeps_past_its_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 237: without os.pidfd_open, a client still in state D after SIGKILL, each read of its stat 0.02 s long.
+
+    No sleep ends past the kill + END_SECONDS, no read starts at or past it, and Cannot comes at most one read past it.
+    """
+    pid, start, read_seconds = 424242, 4242, 0.02
+    clock = {"now": 1000.0}
+    killed: list[float] = []
+    reads: list[float] = []
+    sleeps: list[float] = []
+
+    def monotonic() -> float:
+        return clock["now"]
+
+    def sleep(seconds: float) -> None:
+        if seconds < 0:
+            raise ValueError("sleep length must be non-negative")
+        clock["now"] += seconds
+        sleeps.append(clock["now"])
+
+    def kill(target: int, sig: int) -> None:
+        assert (target, sig) == (pid, signal.SIGKILL)
+        killed.append(clock["now"])
+
+    def stat(target: int) -> tuple[str, int]:
+        assert target == pid
+        reads.append(clock["now"])
+        clock["now"] += read_seconds
+        return "D", start
+
+    class Faked:
+        """The module's own time and os, so nothing outside rudnik.sweep sees the fakes."""
+
+        def __init__(self, **names: object) -> None:
+            self.__dict__.update(names)
+
+    # Its os has no pidfd_open, so the wait takes the fallback that watches the stat.
+    monkeypatch.setattr(sweep, "time", Faked(monotonic=monotonic, sleep=sleep))
+    monkeypatch.setattr(sweep, "os", Faked(kill=kill))
+    monkeypatch.setattr(sweep, "_stat", stat)
+
+    with pytest.raises(sweep.Cannot) as cannot:
+        sweep._kill_and_wait(pid)  # pyright: ignore[reportPrivateUsage]
+
+    assert str(cannot.value) == sweep.STILL_RUNS.format(pid, sweep.END_SECONDS)
+    assert len(killed) == 1, killed
+    deadline = killed[0] + sweep.END_SECONDS
+    watched = [at for at in reads if at >= killed[0]]
+    assert watched and sleeps, (reads, sleeps)
+    late_sleeps = [end - killed[0] for end in sleeps if end > deadline + 1e-9]
+    assert not late_sleeps, (sweep.END_SECONDS, late_sleeps)
+    late_reads = [at - killed[0] for at in watched if at >= deadline]
+    assert not late_reads, (sweep.END_SECONDS, late_reads)
+    # Cannot comes once the deadline is reached, and at most the one read in flight past it.
+    assert deadline - 1e-9 <= clock["now"] <= deadline + read_seconds + 1e-9, (
+        sweep.END_SECONDS,
+        clock["now"] - killed[0],
+    )
+
+
+def test_the_pidless_watch_ends_without_a_sleep_once_a_read_crosses_its_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A watch read of a client in state D that ends past kill + END_SECONDS gives Cannot, no sleep after it."""
+    pid, start, overrun = 424243, 4243, 0.02
+    clock = {"now": 500.0}
+    killed: list[float] = []
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(clock["now"])
+        clock["now"] += seconds
+
+    def kill(target: int, sig: int) -> None:
+        killed.append(clock["now"])
+        assert (target, sig) == (pid, signal.SIGKILL), (target, sig)
+
+    def stat(target: int) -> tuple[str, int]:
+        assert target == pid
+        if killed:
+            clock["now"] = killed[0] + sweep.END_SECONDS + overrun
+        return "D", start
+
+    # No pidfd_open in this os, so the wait takes the fallback that watches the stat.
+    monkeypatch.setattr(sweep, "_stat", stat)
+    monkeypatch.setattr(sweep, "os", SimpleNamespace(kill=kill))
+    fake_time = SimpleNamespace(monotonic=lambda: clock["now"], sleep=sleep)
+    monkeypatch.setattr(sweep, "time", fake_time)
+
+    with pytest.raises(sweep.Cannot) as cannot:
+        sweep._kill_and_wait(pid)  # pyright: ignore[reportPrivateUsage]
+
+    assert len(killed) == 1, killed
+    assert str(cannot.value) == sweep.STILL_RUNS.format(pid, sweep.END_SECONDS)
+    assert sleeps == [], [at - killed[0] for at in sleeps]
+    assert clock["now"] == pytest.approx(killed[0] + sweep.END_SECONDS + overrun)

@@ -2,12 +2,15 @@
 from plugins/analysers as `uv tool install --with` would, with stand-in `ruff`, `shellcheck` and `basedpyright` on PATH and no real
 one (spec 91: the shell and type readers, and basedpyright's whole-project runs at head and base; spec 171: a stand-in `pmd`
 whose `check` reads Java with PMD's rules and whose `cpd` finds copies across every Java file; spec 172: a stand-in `semgrep`
-reading C# and Java, one registry config a language)."""
+reading C# and Java, one registry config a language; spec 279: a stand-in `gitleaks` that, like the real one, reads only the
+first path it is given and honours the branch's .gitleaksignore and gitleaks:allow unless told not to, and a stand-in
+`osv-scanner` naming a lockfile's known vulnerabilities)."""
 
 import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from importlib.metadata import entry_points
 from pathlib import Path
 
@@ -23,7 +26,75 @@ import kit
 
 JUDGES = "rudnik.judges"
 COULD_NOT_RUN = "analyser ruff could not run: "
-ANALYSERS = ("ruff", "shellcheck", "basedpyright", "pmd", "semgrep")
+ANALYSERS = (
+    "ruff",
+    "shellcheck",
+    "basedpyright",
+    "pmd",
+    "semgrep",
+    "gitleaks",
+    "osv-scanner",
+)
+NO_LEAKS = "#!/bin/sh\necho '[]'\n"
+
+# A stand-in gitleaks: `dir --report-format json`'s list for each `SECRET-<word>` on a line of the ONE path it reads, the first
+# it is given, as the real `gitleaks dir` does, the matched word its Secret. Like the real one it skips a fingerprint
+# (`<file>:<rule>:<line>`) listed in the .gitleaksignore of the folder it runs in, unless --gitleaks-ignore-path names
+# another, and a line marked gitleaks:allow, unless --ignore-gitleaks-allow; it exits 0 under --exit-code 0.
+GITLEAKS = """#!{python}
+import json, os, re, sys
+
+args = sys.argv[1:]
+valued = {{"--report-format", "--report-path", "--exit-code", "--config", "--gitleaks-ignore-path"}}
+paths = [a for at, a in enumerate(args) if at and not a.startswith("-") and args[at - 1] not in valued]
+ignore = args[args.index("--gitleaks-ignore-path") + 1] if "--gitleaks-ignore-path" in args else "."
+ignore = os.path.join(ignore, ".gitleaksignore") if os.path.isdir(ignore) else ignore
+ignored = open(ignore, encoding="utf-8").read().split() if os.path.isfile(ignore) else []
+found = []
+with open(paths[0], encoding="utf-8") as text:
+    for row, line in enumerate(text, start=1):
+        secret = re.search(r"SECRET-[a-z]+", line)
+        fingerprint = paths[0] + ":generic-api-key:" + str(row)
+        allowed = "gitleaks:allow" in line and "--ignore-gitleaks-allow" not in args
+        if secret and fingerprint not in ignored and not allowed:
+            found.append({{
+                "RuleID": "generic-api-key",
+                "Description": "Detected a Generic API Key",
+                "StartLine": row,
+                "Match": line.strip(),
+                "Secret": secret.group(),
+                "File": paths[0],
+                "Fingerprint": fingerprint,
+            }})
+print(json.dumps(found))
+sys.exit(0 if args[args.index("--exit-code") + 1] == "0" or not found else 1)
+"""
+
+# A stand-in osv-scanner: `scan --format json`'s results for each `name==version` line of the lockfiles it is given, their
+# vulnerabilities from KNOWN, each group of aliases once in `groups`; like the real one it names each lockfile by its
+# absolute path, exits 1 when it found a vulnerability, and 128 with no output when the lockfiles hold no package.
+OSV = """#!{python}
+import json, os, sys
+
+# Each vulnerability under two aliases, as osv-scanner names them: its groups say which ids are one.
+KNOWN = {{"django==3.0.0": [["PYSEC-2020-31", "GHSA-old-1"]], "requests==2.0.0": [["PYSEC-2014-14", "GHSA-new-1"], ["PYSEC-2015-9"]]}}
+results, packages = [], 0
+for name in [a for a in sys.argv[1:] if a not in ("scan", "--format", "json")]:
+    with open(name, encoding="utf-8") as text:
+        pins = [line.strip() for line in text if "==" in line]
+    packages += len(pins)
+    held = [{{
+        "package": {{"name": pin.split("==")[0], "version": pin.split("==")[1], "ecosystem": "PyPI"}},
+        "vulnerabilities": [{{"id": v, "summary": "known flaw " + g[0]}} for g in KNOWN[pin] for v in g],
+        "groups": [{{"ids": g, "aliases": g, "max_severity": "7.5"}} for g in KNOWN[pin]],
+    }} for pin in pins if pin in KNOWN]
+    if held:
+        results.append({{"source": {{"path": os.path.abspath(name), "type": "lockfile"}}, "packages": held}})
+if not packages:
+    sys.exit(128)
+print(json.dumps({{"results": results}}))
+sys.exit(1 if results else 0)
+"""
 
 # A stand-in ruff: ruff's JSON shape for each line holding a `# <CODE>` marker, its message the code before the marker (so an
 # old and a new finding of the same line say the same). Like ruff, it writes .ruff_cache where it runs unless told not to.
@@ -330,9 +401,15 @@ def _path_without_analysers(to: Path) -> Path:
     return to
 
 
-def test_only_a_finding_the_branch_added_blocks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _judge_with(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    log: str = "",
+    scans: str = "",
+    **scripts: str,
+) -> Callable[[str, str, Path, str, str], tuple[list[str], list[str]]]:
+    """The plug-in's judge, installed from plugins/analysers as `uv tool install --with` would (its entry point found in the
+    judges group), on a PATH of tmp_path/bin's stand-ins, one a script, before every program but a real analyser."""
     programs = _path_without_analysers(tmp_path / "programs")
     env = kit.home(tmp_path)
     for name in list(os.environ):
@@ -342,24 +419,12 @@ def test_only_a_finding_the_branch_added_blocks(
         monkeypatch.setenv(name, value)
     stand_in = tmp_path / "bin"
     monkeypatch.setenv("PATH", os.pathsep.join([str(stand_in), str(programs)]))
-    ruff = stand_in / "ruff"
-    runs = tmp_path / "basedpyright.log"
     stand_in.mkdir(exist_ok=True)
-    pmd = stand_in / "pmd"
-    semgrep, scans = stand_in / "semgrep", tmp_path / "semgrep.log"
-    for name, script in (
-        ("shellcheck", SHELLCHECK),
-        ("basedpyright", BASEDPYRIGHT),
-        ("pmd", PMD),
-        ("semgrep", SEMGREP),
-    ):
+    for name, script in scripts.items():
         _ = (stand_in / name).write_text(
-            script.format(python=sys.executable, log=str(runs), scans=str(scans)),
-            encoding="utf-8",
+            script.format(python=sys.executable, log=log, scans=scans), encoding="utf-8"
         )
         (stand_in / name).chmod(0o755)
-
-    # The plug-in, installed from plugins/analysers: its entry point is found in the judges group.
     site = tmp_path / "site"
     site.mkdir()
     assert kit.plugin("analysers", site, monkeypatch) == "rudnik_analysers"
@@ -367,7 +432,26 @@ def test_only_a_finding_the_branch_added_blocks(
     assert [(entry.value, entry.dist and entry.dist.name) for entry in found] == [
         ("rudnik_analysers", "rudnik-analysers")
     ]
-    judge = found[0].load().judge
+    return found[0].load().judge
+
+
+def test_only_a_finding_the_branch_added_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = tmp_path / "basedpyright.log"
+    semgrep, scans = tmp_path / "bin" / "semgrep", tmp_path / "semgrep.log"
+    judge = _judge_with(
+        tmp_path,
+        monkeypatch,
+        shellcheck=SHELLCHECK,
+        basedpyright=BASEDPYRIGHT,
+        pmd=PMD,
+        semgrep=SEMGREP,
+        gitleaks=NO_LEAKS,
+        log=str(runs),
+        scans=str(scans),
+    )
+    ruff, pmd = tmp_path / "bin" / "ruff", tmp_path / "bin" / "pmd"
 
     # A repo whose base holds an old F401 and whose head adds above it, a new F401 in a new function, an E501 and a new file;
     # whose head moves an old type finding down two lines and adds two new ones, adds a shell script, deletes a file and
@@ -542,3 +626,168 @@ def test_sarif_keeps_a_uri_that_is_not_a_file_as_it_is(
         "HTTPS://example.com/App.java",
         "C:/src/App.java",
     ], said
+
+
+def test_a_secret_or_a_vulnerable_package_the_branch_added_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 279: gitleaks runs once on each changed file and osv-scanner on each changed lockfile; only a secret or a known
+    vulnerability the branch added blocks, once under its aliases; one the base already held, moved or not, stays old; a
+    secret swapped on its line is new, and the branch's own .gitleaksignore or gitleaks:allow hides none."""
+    judge = _judge_with(
+        tmp_path, monkeypatch, gitleaks=GITLEAKS, **{"osv-scanner": OSV}
+    )
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    _git(tree, "init", "-q", "-b", "main")
+    _ = (tree / "deploy.yml").write_text("token: SECRET-old\n", encoding="utf-8")
+    _ = (tree / "app.env").write_text("API=SECRET-one\n", encoding="utf-8")
+    _ = (tree / "requirements.txt").write_text("django==3.0.0\n", encoding="utf-8")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "base")
+    # The head moves the old secret down two lines, swaps another for a new one on its line, and adds two in a new file,
+    # one listed in its own .gitleaksignore and one marked gitleaks:allow; its lockfile keeps django's old vulnerability
+    # and adds requests with two; a new web/ lockfile holds no package; a file holds nothing to find.
+    _ = (tree / "deploy.yml").write_text(
+        "# deploy\n\ntoken: SECRET-old\n", encoding="utf-8"
+    )
+    _ = (tree / "app.env").write_text("API=SECRET-two\n", encoding="utf-8")
+    _ = (tree / "settings.env").write_text(
+        "NAME=app\nKEY=SECRET-new\nPASS=SECRET-hidden # gitleaks:allow\n",
+        encoding="utf-8",
+    )
+    _ = (tree / ".gitleaksignore").write_text(
+        "settings.env:generic-api-key:2\n", encoding="utf-8"
+    )
+    _ = (tree / "notes.txt").write_text("nothing here\n", encoding="utf-8")
+    _ = (tree / "requirements.txt").write_text(
+        "django==3.0.0\nrequests==2.0.0\n", encoding="utf-8"
+    )
+    (tree / "web").mkdir()
+    _ = (tree / "web" / "requirements-dev.txt").write_text(
+        "# none yet\n", encoding="utf-8"
+    )
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "head")
+    base, head = _git(tree, "rev-parse", "HEAD~1", "HEAD").split()
+
+    blocking, notes = judge(
+        "kit-project",
+        "279-a-secret-or-a-vulnerable-package-the-branch-added-blocks",
+        tree,
+        base,
+        head,
+    )
+    assert sorted(blocking) == [
+        "app.env:1 ANALYSER gitleaks generic-api-key Detected a Generic API Key (secret sha256 35b6be6ff74a)",
+        "requirements.txt:0 ANALYSER osv-scanner GHSA-new-1 requests 2.0.0: known flaw PYSEC-2014-14",
+        "requirements.txt:0 ANALYSER osv-scanner PYSEC-2015-9 requests 2.0.0: known flaw PYSEC-2015-9",
+        "settings.env:2 ANALYSER gitleaks generic-api-key Detected a Generic API Key (secret sha256 19d5ae069366)",
+        "settings.env:3 ANALYSER gitleaks generic-api-key Detected a Generic API Key (secret sha256 e76e8b9fc6d3)",
+    ], blocking
+    assert notes == [], notes
+    assert all("SECRET-" not in line for line in blocking), blocking
+
+    # A gitleaks or osv-scanner that is not on PATH never blocks: each says so in a note.
+    for name in ("gitleaks", "osv-scanner"):
+        (tmp_path / "bin" / name).unlink()
+    blocking, notes = judge(
+        "kit-project",
+        "279-a-secret-or-a-vulnerable-package-the-branch-added-blocks",
+        tree,
+        base,
+        head,
+    )
+    assert (blocking, sorted(notes)) == (
+        [],
+        [
+            "analyser gitleaks could not run: gitleaks is not on PATH",
+            "analyser osv-scanner could not run: osv-scanner is not on PATH",
+        ],
+    ), (blocking, notes)
+
+
+def _base_and_head(
+    tree: Path, base: dict[str, str], head: dict[str, str]
+) -> tuple[str, str]:
+    """A new repo in tree whose base commit writes base's files and whose head writes head's over them: their ids."""
+    tree.mkdir()
+    _ = _git(tree, "init", "-q", "-b", "main")
+    for files, message in ((base, "base"), (head, "head")):
+        for name, text in files.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            _ = (tree / name).write_text(text, encoding="utf-8")
+        _ = _git(tree, "add", "-A")
+        _ = _git(tree, "commit", "-q", "-m", message)
+    first, second = _git(tree, "rev-parse", "HEAD~1", "HEAD").split()
+    return first, second
+
+
+# Like the real gitleaks and osv-scanner, an argument that starts with -- and is none of their options is read as one:
+# `--help` prints the usage and exits 0, any other exits 127; otherwise the stand-in of the same name, `<name>-real`, runs.
+FLAGS = """#!{python}
+import os, sys
+
+OPTIONS = {{
+    "gitleaks": {{"--report-format", "--report-path", "--gitleaks-ignore-path", "--ignore-gitleaks-allow", "--exit-code", "--no-banner"}},
+    "osv-scanner": {{"--format"}},
+}}
+name = os.path.basename(sys.argv[0])
+for arg in sys.argv[1:]:
+    if arg.startswith("--") and arg not in OPTIONS[name]:
+        print("Usage: " + name)
+        sys.exit(0 if arg == "--help" else 127)
+os.execv(sys.argv[0] + "-real", [sys.argv[0] + "-real", *sys.argv[1:]])
+"""
+
+
+def test_a_changed_path_that_looks_like_an_option_is_still_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch's file named `--help`, or a lockfile under a `--all/` folder, is read as a path, not taken for an option
+    that stops gitleaks or osv-scanner: its secret and its new vulnerabilities block."""
+    judge = _judge_with(
+        tmp_path,
+        monkeypatch,
+        gitleaks=FLAGS,
+        **{"gitleaks-real": GITLEAKS, "osv-scanner": FLAGS, "osv-scanner-real": OSV},
+    )
+    tree = tmp_path / "tree"
+    base, head = _base_and_head(
+        tree,
+        {"notes.txt": "nothing here\n"},
+        {"--help": "KEY=SECRET-flag\n", "--all/requirements.txt": "requests==2.0.0\n"},
+    )
+
+    blocking, notes = judge("kit-project", "flags", tree, base, head)
+    assert sorted(blocking) == [
+        "--all/requirements.txt:0 ANALYSER osv-scanner GHSA-new-1 requests 2.0.0: known flaw PYSEC-2014-14",
+        "--all/requirements.txt:0 ANALYSER osv-scanner PYSEC-2015-9 requests 2.0.0: known flaw PYSEC-2015-9",
+        "--help:1 ANALYSER gitleaks generic-api-key Detected a Generic API Key (secret sha256 2ae3b13ace40)",
+    ], blocking
+    assert notes == [], notes
+
+
+def test_a_package_swapped_for_another_with_its_vulnerability_is_new(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """osv-scanner names no line, so a vulnerability pairs with an old one only on the same package: one that another
+    package brings in its place is new, while the old package bumped to a version that keeps it stays old."""
+    shared = '"django==3.0.1": [["PYSEC-2020-31", "GHSA-old-1"]], "flask==1.0.0": [["PYSEC-2020-31", "GHSA-old-1"]], '
+    osv = OSV.replace('"requests==2.0.0": [', shared + '"requests==2.0.0": [', 1)
+    assert osv != OSV
+    judge = _judge_with(
+        tmp_path, monkeypatch, gitleaks=NO_LEAKS, **{"osv-scanner": osv}
+    )
+    tree = tmp_path / "tree"
+    base, head = _base_and_head(
+        tree,
+        {"requirements.txt": "django==3.0.0\n"},
+        {"requirements.txt": "flask==1.0.0\ndjango==3.0.1\n"},
+    )
+
+    blocking, notes = judge("kit-project", "swap", tree, base, head)
+    assert blocking == [
+        "requirements.txt:0 ANALYSER osv-scanner GHSA-old-1 flask 1.0.0: known flaw PYSEC-2020-31"
+    ], blocking
+    assert notes == [], notes

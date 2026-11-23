@@ -12,9 +12,11 @@ from urllib.parse import urlsplit
 from rudnik import cli, conf, order, project
 
 QUESTION = "Commit these to main and push? [Y/n]"
+NO_ANSWER = "{name}: no answer to the question (no terminal?), so nothing pushed; run rudnik add {url} {yes} to push it"
 YES = "--yes"
 ALL = "--all"
 ANNOUNCED = "refs/rudnik/project/"
+REMOVED = "removed"  # <state>/<project>/removed: `rudnik remove` took it off this box; announcements pass it by
 # A url that names its transport, `scheme://...` or scp-like `host:path`: it means one repository on every box.
 TRANSPORT = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://|[^/:]+:)")
 PASSWORD = re.compile(r"(://[^/@:]*:)[^/]*@")
@@ -28,6 +30,13 @@ PYTHON_SIGNS = (PYPROJECT, "pytest.ini")
 REQUIREMENTS = "requirements.txt"
 TOOLCHAINS = {"Cargo.toml": "cargo test", "go.mod": "go test ./..."}
 FIRST_ORDER = "next 1\n"
+SKILL = ".claude/skills/rudnik-spec/SKILL.md"
+SKILL_SOURCE = Path(__file__).resolve().parent.parent / "spec-skill.md"
+# Every skill `rudnik add` proposes: its path in the project, its text in the kit.
+SKILLS = {
+    SKILL: SKILL_SOURCE,
+    ".claude/skills/rudnik-plan/SKILL.md": SKILL_SOURCE.with_name("plan-skill.md"),
+}
 CREDENTIAL_WORDS = (
     "could not read username",
     "could not read password",
@@ -114,15 +123,16 @@ def receive(url: str, via: str) -> None:
     token = conf.config_path() / "tokens" / name
     origin = project.git(via, "config", "--get", "remote.origin.url").stdout.strip()
     target = project.header_target(url)
-    if (
-        token.is_file()
-        and target is not None
-        and target != project.header_target(origin)
-    ):
+    if token.is_file() and target not in (None, project.header_target(origin)):
         raise cli.Refused(
             f"{url} is not on {via}'s remote's host and port, so {token} is not sent to it; add it by hand if it is meant"
         )
-    _bring(name, url)
+    # Under the clone's lock, as remove takes it: its mark is written before the clone goes (spec 248).
+    project.main(name).parent.mkdir(parents=True, exist_ok=True)
+    with conf.locked(project.main(name)):
+        if _held(name, url) or (conf.state_dir() / name / REMOVED).exists():
+            return
+        _bring(name, url)
 
 
 def _announce(url: str) -> None:
@@ -235,14 +245,19 @@ def _proposal(name: str) -> dict[str, str]:
         _ = project.settings(name)
     if project.show(name, order.ORDER) is None:
         files[order.ORDER] = FIRST_ORDER
+    for path, source in SKILLS.items():
+        if project.show(name, path) is None:
+            files[path] = source.read_text(encoding="utf-8")
     return files
 
 
-def _asked() -> bool:
+def _asked(name: str, url: str) -> bool:
     print(QUESTION, end=" ", flush=True)
     answer = sys.stdin.readline()
     print()
-    return answer != "" and answer.strip().lower() in ("", "y", "yes")
+    if answer == "":
+        raise cli.Refused(NO_ANSWER.format(name=name, url=_shown(url), yes=YES))
+    return answer.strip().lower() in ("", "y", "yes")
 
 
 def _push(name: str, files: dict[str, str]) -> None:
@@ -260,6 +275,8 @@ def _push(name: str, files: dict[str, str]) -> None:
 def main(args: list[str]) -> int:
     url, yes, every = _arguments(args)
     name = _shared(url) if every else _name(url)
+    # An add by hand brings back a project `rudnik remove` took off this box (spec 248).
+    (conf.state_dir() / name / REMOVED).unlink(missing_ok=True)
     _bring(name, url)
     files = _proposal(name)
     if not files:
@@ -271,7 +288,7 @@ def main(args: list[str]) -> int:
     print(f"{name}: would add to main")
     for path, text in files.items():
         print(f"--- {path}\n{text}", end="")
-    if not yes and not _asked():
+    if not yes and not _asked(name, url):
         print(f"{name}: nothing pushed")
         return 0
     _push(name, files)

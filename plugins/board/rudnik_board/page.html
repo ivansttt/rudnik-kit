@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rudnik board</title>
+<title>rudnik board</title><meta name="rudnik-token" content="RUDNIK_TOKEN">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1565c0">
 <style>
   :root { --done: #2e7d32; --not-started: #78909c; --needs-you: #c62828; --waiting: #ef8f00; --working: #1565c0; --held: #6a1b9a; }
   body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; background: #fafafa; color: #222; }
@@ -8,11 +9,14 @@
   h2, h3 { margin: .2rem 0 .5rem; font-size: 1.05rem; } ul { list-style: none; padding: 0; margin: 0 0 .6rem; }
   .stale { opacity: .55; } .stale > h2::after { content: " (stale)"; color: var(--needs-you); }
   .boxes { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
-  .box { min-width: 16rem; } .silent { border-color: var(--needs-you); } .muted { color: #777; }
+  .box { min-width: 16rem; } .silent, .unfit { border-color: var(--needs-you); } .muted { color: #777; }
   .state { display: inline-block; min-width: 6.5rem; padding: 0 .4rem; margin-right: .5rem; border-radius: 3px; color: #fff; }
   .s-done { background: var(--done); } .s-not-started { background: var(--not-started); }
   .s-needs-you { background: var(--needs-you); } .s-waiting { background: var(--waiting); } .s-working { background: var(--working); }
   .s-held { background: var(--held); }
+  /* A phone (spec 257): long names wrap, buttons take a thumb, at 375 px the boxes stack and nothing scrolls sideways. */
+  li { overflow-wrap: anywhere; margin: .2rem 0; } button { font: inherit; min-height: 2.25rem; margin: .1rem .25rem; }
+  @media (max-width: 600px) { body { margin: .5rem; } section, .box { padding: .5rem; } .box { min-width: 0; flex: 1 1 100%; } }
 </style></head>
 <body><main id="board"><p class="muted">Reading the board…</p></main>
 <script>
@@ -31,26 +35,54 @@ function left(until) {
   const minutes = Math.max(0, Math.round((until * 1000 - Date.now()) / 60000));
   return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m left";
 }
-const planLine = line => el("li", (line.done ? "☑ " : "☐ ") + line.text
-  + (line.specs.length ? " " + line.landed + "/" + line.specs.length : ""));
 // The one state word and colour of a spec, the same on its spec row and on its feature under a box.
 const stateTag = word => el("span", word || "", word ? "state s-" + word.replace(" ", "-") : "state");
-const specRow = row => el("li", "", "", [stateTag(row.state), row.spec,
+const post = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body),
+  headers: { "Content-Type": "application/json", "X-Rudnik-Token": document.querySelector('meta[name="rudnik-token"]').content } })
+  .then(async answer => answer.status === 200 || alert(await answer.text()), err => alert(err)).then(refresh);
+// The words a verb asks for (spec 256): note needs them; retry's ruling, withdraw's and reject's why may be empty.
+const WORDS = { retry: "A note for its builder (may be empty)", note: "Words for its builder",
+  withdraw: "Why withdraw it? (may be empty)", reject: "What is wrong with it? (may be empty)",
+  hold: "Why hold this project on every box? (may be empty)" }; // a project's hold and its lifting (spec 278)
+const holding = p => p.hold === undefined ? [] : typeof p.hold === "string" ? [" held" + (p.hold ? ": " + p.hold : "") + " ", act("unhold", p.project)] : [" ", act("hold", p.project)];
+const act = (verb, spec) => Object.assign(el("button", verb), { onclick: () => (words => words !== null
+  && post("/" + verb, { spec, words }))(WORDS[verb] ? prompt(WORDS[verb]) : "") });
+const ask = (name, line) => Object.assign(el("button", "answer"), { onclick: () => (reply => reply && reply.trim()
+  && post("/answer", { spec: name, line: line.text, asks: line.asks, answer: reply }))(prompt(line.asks)) });
+const planLine = (name, line) => el("li", (line.done ? "☑ " : "☐ ") + line.text
+  + (line.specs.length ? " " + line.landed + "/" + line.specs.length : ""), "", line.asks ? [" ", ask(name, line)] : []);
+// A spec's name opens its page: its ledger records on this box (spec 282).
+const named = (name, spec) => Object.assign(el("a", spec), { href: "/feature/" + encodeURIComponent(name) + "/" + encodeURIComponent(spec) });
+const specRow = (name, row) => el("li", "", "", [stateTag(row.state), named(name, row.spec), ...(row.acts || []).map(verb => act(verb, name + "/" + row.spec)),
   el("span", " " + joined([row.box, row.step, row.round && "round " + row.round, row.held && "held by " + row.held]), "muted")]);
 const seat = s => el("li", joined([s.name, s.family, s.state, s.left === null ? null : Math.round(s.left * 100) + "% left",
   s.paused && "paused " + s.paused + (s.until ? ", " + left(s.until) : "")]));
 const feature = (f, states) => el("li", "", "", [stateTag(states[f.spec]), f.spec, el("span", " "
   + joined([f.step, f.round && "round " + f.round, f.wait && "wait " + f.wait, f.stopped && "stopped " + f.stopped]), "muted")]);
+// A box's last `rudnik doctor` (spec 263): its first miss marks the box unfit, until doctor passes there again.
+const ago = at => (m => m < 120 ? m + " min ago" : Math.round(m / 60) + " h ago")(Math.max(0, Math.round((Date.now() / 1000 - at) / 60)));
+const health = d => d ? (d.miss ? "doctor MISS " + d.miss : "doctor ok") + ", " + ago(d.at) : "doctor never ran here";
 function box(b, states) {
-  const m = b.machine || {};
-  return el("div", "", "box" + (b.silent ? " silent" : ""), [el("h3", b.box + (b.silent ? " (silent)" : "")),
-    el("div", joined([m.os, m.cores && m.cores + " cores", m.ram_gb && m.ram_gb + " GB", m.gpu, "kit " + b.kit]), "muted"),
+  const m = b.machine || {}, unfit = b.doctor && b.doctor.miss;
+  return el("div", "", "box" + (b.silent ? " silent" : "") + (unfit ? " unfit" : ""), [el("h3", b.box + (b.silent ? " (silent)" : "")),
+    el("div", joined([m.os, m.cores && m.cores + " cores", m.ram_gb && m.ram_gb + " GB", m.gpu, "kit " + b.kit,
+      b.paused && "takes nothing new until " + new Date(b.paused * 1000).toLocaleTimeString()]), "muted"),
+    el("div", health(b.doctor), unfit ? "" : "muted"),
     el("strong", "Seats"), list(b.seats || [], seat), el("strong", "Features"), list(b.features || [], f => feature(f, states))]);
 }
+// The owner's looks (spec 269): a landed spec's **you:** box, yes with a word, or no with the words its next build reads.
+const judge = (name, look, yes) => Object.assign(el("button", yes ? "yes" : "no"), { onclick: () => (words => words !== null
+  && post("/look", { project: name, spec: look.spec, box: look.box, yes, words }))(prompt(yes ? "A word (may be empty)" : "What is wrong?")) });
+// The shots the looks judge kept on this box for that spec (spec 292), each a thumbnail that opens the shot.
+const shotPath = (name, look, file) => "/shot/" + [name, look.spec, file].map(encodeURIComponent).join("/");
+const shot = (name, look, file) => Object.assign(el("a", "", "", [Object.assign(el("img"), { src: shotPath(name, look, file), alt: file, width: 160 })]), { href: shotPath(name, look, file) });
+const lookRow = (name, look) => el("li", look.spec + ": " + look.box, "", [" ", judge(name, look, true), judge(name, look, false),
+  ...(look.shots || []).map(file => shot(name, look, file))]);
 function project(p) {
   const states = Object.fromEntries(p.specs.map(row => [row.spec, row.state]));
-  return el("section", "", p.stale ? "stale" : "", [el("h2", p.project), el("h3", "Plan"), list(p.plan, planLine),
-    el("h3", "Specs"), list(p.specs, specRow), el("div", "", "boxes", p.boxes.map(b => box(b, states)))]);
+  return el("section", "", p.stale ? "stale" : "", [el("h2", p.project, "", holding(p)), el("h3", "Plan"), list(p.plan, line => planLine(p.project, line)),
+    ...((p.looks || []).length ? [el("h3", "Yours to judge"), list(p.looks, look => lookRow(p.project, look))] : []),
+    el("h3", "Specs"), list(p.specs, row => specRow(p.project, row)), el("div", "", "boxes", p.boxes.map(b => box(b, states)))]);
 }
 async function refresh() {
   try {

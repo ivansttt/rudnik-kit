@@ -13,6 +13,8 @@ from typing import cast
 
 END_SECONDS = 10.0
 END_POLL_SECONDS = 0.2
+WATCH_SECONDS = 0.05
+STILL_RUNS = "process {}, a client of a dead owner, still runs {:g} s after SIGKILL"
 QUERY_SECONDS = 30.0
 # Every container and every client names the kit process that started it, as <pid>-<start>: its start, field 22 of
 # /proc/<pid>/stat, tells that process from a later one that took over its pid.
@@ -217,6 +219,9 @@ def _kill_left_clients() -> None:
 
 
 def _kill_and_wait(pid: int) -> None:
+    if not hasattr(os, "pidfd_open"):
+        _kill_and_watch(pid)
+        return
     try:
         handle = os.pidfd_open(pid)
     except ProcessLookupError:
@@ -229,15 +234,44 @@ def _kill_and_wait(pid: int) -> None:
         waiting = select.poll()
         waiting.register(handle, select.POLLIN)
         if not waiting.poll(int(END_SECONDS * 1000)):
-            raise Cannot(
-                f"process {pid}, a client of a dead owner, still runs {END_SECONDS:g} s after SIGKILL"
-            )
+            raise Cannot(STILL_RUNS.format(pid, END_SECONDS))
     except ProcessLookupError:
         return
     except OSError as err:
         raise Cannot(f"cannot end process {pid}: {err}") from err
     finally:
         os.close(handle)
+
+
+def _kill_and_watch(pid: int) -> None:
+    """Without os.pidfd_open (some CPython builds): SIGKILL, then read the stat inside END_SECONDS until gone, a zombie or reused."""
+    unread = f"cannot read /proc/{pid}/stat to end process {pid}"
+    try:
+        before = _stat(pid)
+    except (FileNotFoundError, ProcessLookupError):
+        return
+    except OSError as err:
+        raise Cannot(unread) from err
+    if before is None:
+        raise Cannot(unread)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    except OSError as err:
+        raise Cannot(f"cannot end process {pid}: {err}") from err
+    deadline = time.monotonic() + END_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            if (now := _stat(pid)) is None or now[0] == ZOMBIE or now[1] != before[1]:
+                return
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        except OSError as err:
+            raise Cannot(unread) from err
+        if (left := deadline - time.monotonic()) > 0:
+            time.sleep(min(WATCH_SECONDS, left))
+    raise Cannot(STILL_RUNS.format(pid, END_SECONDS))
 
 
 def _me() -> str:

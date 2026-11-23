@@ -85,6 +85,7 @@ FILES = {
     "tests/test_words.py": TEST_WORDS,
     project.SETTINGS: 'check = "python3 -m unittest discover -s tests -q"\n',
     "specs/ORDER.md": add.FIRST_ORDER,
+    **{path: source.read_text(encoding="utf-8") for path, source in add.SKILLS.items()},
     "PLAN.md": PLAN,
     "AGENTS.md": AGENTS,
     "README.md": README,

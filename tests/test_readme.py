@@ -22,6 +22,10 @@ as image.tag makes them), each podman list fed through `xargs -r` so an empty on
 Spec 179: **More boxes** and **Update** name `./install.sh --yes --join <git url>...` as the one way to join or update a
 box, and say it installs every plug-in, adds each url with `--yes`, installs the service and needs uv; the Plug-ins
 section keeps its `--with` line for picking plug-ins by hand.
+
+Spec 219: the Plug-ins section is a table with a row for each folder of `plugins/`, and names the settings a joined box
+needs (`[alerts] url`, `[night] at`, `[seats.<name>] account`, the board's `--port`) as `[table] key`; no backticked
+example holds a `[table]` header and `=` together, since `[table] key = value` pasted into config.toml is not TOML.
 """
 
 import io
@@ -42,15 +46,16 @@ for path in (HERE, ROOT):
 
 import kit
 
-from rudnik import cli, conf, image, sweep, vendors
+from rudnik import cli, conf, image, mounts, project, sweep, vendors
 from rudnik.verbs import service
 
 README = ROOT / "README.md"
 # 122 lines on main before spec 154, plus the eight at most it gives the Status line and the Developing section;
 # 130 before spec 159, plus the 13 at most it gives the Plug-ins section and the Update line;
 # 143 before spec 175, plus the 5 at most it gives the Uninstall steps;
-# 148 before spec 179, plus the 4 at most it gives More boxes and Update.
-README_MAX_LINES = 152
+# 148 before spec 179, plus the 4 at most it gives More boxes and Update;
+# 152 before spec 219, plus the 2 at most its settings table gives the Plug-ins section.
+README_MAX_LINES = 154
 PRIVACY = ROOT / "tools" / "privacy.py"
 FENCE = re.compile(r"^\s*(```|~~~)")
 FIRST_FEATURE = "## Your first feature"
@@ -68,6 +73,10 @@ MORE_BOXES = re.compile(r"\*\*More boxes\*\*(.*?)(?:\*\*|\Z)", re.DOTALL)
 JOIN = "./install.sh --yes --join"
 # Spec 175: the Uninstall text, up to the next line that opens a **...** entry or a section, or the end.
 UNINSTALL = re.compile(r"\*\*Uninstall\*\*.*?(?=\n\*\*|\n#|\Z)", re.DOTALL)
+# Spec 219: an inline code span, and a `[table]` header inside one.
+SPAN = re.compile(r"`([^`\n]+)`")
+HEADER = re.compile(r"\[[^\[\]]+\]")
+SETTINGS = ("[alerts] url", "[night] at", "[seats.<name>] account", "--port")
 
 
 def _fenced(lines: list[str]) -> tuple[int, list[str]]:
@@ -113,6 +122,37 @@ def test_every_command_the_readme_shows_is_one_the_kit_has(
     commands = [line.strip() for line in inside if line.strip().startswith("rudnik ")]
     unknown = [line for line in commands if line.split()[1] not in listed]
     assert not unknown, f"README.md shows verbs `rudnik help` does not list: {unknown}"
+    # Spec 235: add's fenced line names --yes, and one line names the checks add finds and the .rudnik.toml for any
+    # other; the README grows by no line, so it stays within tests/test_creds.py's bound, the tighter of the two.
+    adds = [line for line in commands if line.startswith("rudnik add <git url>")]
+    assert adds, (
+        f"README.md fences no line that begins `rudnik add <git url>`: {commands}"
+    )
+    assert all("--yes" in line for line in adds), (
+        f"README.md's fenced `rudnik add` line does not name --yes: {adds}"
+    )
+    checks = [
+        line
+        for line in lines
+        if ".rudnik.toml" in line
+        and all(
+            needle in line
+            for needle in ('check = "<command>"', "`check` recipe", "npm", "pytest")
+        )
+    ]
+    assert checks, (
+        'no README.md line naming `.rudnik.toml` names check = "<command>", the `check` recipe, npm and pytest'
+    )
+    assert README_MAX_LINES == 154, README_MAX_LINES
+    bound = re.search(
+        r"^README_MAX_LINES = (\d+)$",
+        (HERE / "test_creds.py").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert bound and int(bound.group(1)) == 152, bound
+    assert len(lines) <= int(bound.group(1)), (
+        f"README.md is {len(lines)} lines, over tests/test_creds.py's {bound.group(1)}"
+    )
 
     above = "\n".join(lines[:first])
     for word in ("two", "families"):
@@ -193,6 +233,25 @@ def test_every_command_the_readme_shows_is_one_the_kit_has(
             assert (PLUGINS / name / "pyproject.toml").is_file(), (
                 f"README.md fences ./plugins/{name}, which holds no pyproject.toml: {line.strip()!r}"
             )
+    # Spec 219: one table row per folder, the settings named as `[table] key`, and no one-line `[table] key = value`.
+    rows = [line for line in section if line.startswith("|")]
+    in_rows = {name for row in rows for name in PLUGIN_NAMED.findall(row)}
+    assert folders <= in_rows, (
+        f"the Plug-ins section has no table row for plugins/{sorted(folders - in_rows)}: {rows}"
+    )
+    flat = " ".join(" ".join(section).split())
+    for setting in SETTINGS:
+        assert setting in flat, f"the Plug-ins section does not name {setting!r}"
+    pasted = [
+        span
+        for line in section
+        if not FENCE.match(line)
+        for span in SPAN.findall(line)
+        if HEADER.search(span) and "=" in span
+    ]
+    assert not pasted, (
+        f"the Plug-ins section shows `[table] key = value` examples, which are not TOML: {pasted}"
+    )
     # Spec 179: More boxes and Update both name the one join command, and say what it does and that it needs uv.
     update = UPDATE.search(text)
     assert update, "README.md has no **Update** line"
@@ -241,6 +300,15 @@ def test_every_command_the_readme_shows_is_one_the_kit_has(
         "~/" + conf.config_dir().relative_to(tmp_path).as_posix(),
         "~/" + conf.state_path().relative_to(tmp_path).as_posix(),
         "--filter reference=" + image.tag("x").split(":")[0] + " | xargs -r",
+        # Spec 268: what a fresh Arch VM still held after the steps above: the bases, the mount links, lingering.
+        f"podman image rm {image.BASE}",
+        f"each `from` a project's `{project.SETTINGS}` names",
+        "for d in "
+        + " ".join(mounts.FIXED_TEMPS)
+        + ' $XDG_RUNTIME_DIR $TMPDIR $TEMP $TMP; do rm -rf "$d/'
+        + mounts.MOUNT_LINKS.format(uid="$(id -u)")
+        + '"; done',
+        "sudo loginctl disable-linger $USER",
     ]
     at = 0
     for number, needle in enumerate(needles):

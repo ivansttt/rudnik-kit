@@ -5,12 +5,15 @@ it, and exits 1, the only exit on which the kit honours that line; the suite col
 A stub `python3` first on PATH notes each call (its bound and its arguments) and runs nothing (a `-c` line it hands the
 real python), so no recipe here starts a test; only the collection runs the real python, with a PATH that holds no runtime."""
 
+import importlib.util
 import os
 import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from rudnik import reach
 
 ROOT = Path(__file__).resolve().parents[1]
 WALKS = {
@@ -219,6 +222,21 @@ def test_just_real_runs_the_real_suite_and_check_leaves_it_out(tmp_path: Path) -
     assert listed.returncode == 0, listed.stdout + listed.stderr
     ids = [line.strip() for line in listed.stdout.splitlines() if "::" in line]
     assert sorted(ids) == sorted(WALKS), listed.stdout
+
+    # What the gate can prove of a suite it never runs (spec 233): the real kit's scripted vendors each name a host that
+    # `reach.hosts` keeps, so doctor's `_hosts` proof passes them. tests/real/kit.py loads under its own name, not tests/kit.py's.
+    found = importlib.util.spec_from_file_location(
+        "real_kit", ROOT / "tests" / "real" / "kit.py"
+    )
+    assert found is not None and found.loader is not None
+    real_kit = importlib.util.module_from_spec(found)
+    found.loader.exec_module(real_kit)
+    for name in ("one", "two"):
+        table = real_kit._vendor(name, f"kit-{name}", name == "one", "true", {})  # pyright: ignore[reportAny]
+        assert reach.hosts({name: table}, name) == [f"{name}.example.com"], (
+            name,
+            table,
+        )
 
 
 DEPENDENCY_WALK = "tests/real/test_real.py::test_npm_and_python_dependencies_installed_with_the_network_are_there_for_a_check_without"

@@ -13,10 +13,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from rudnik import cli, conf, detect, vendors
+from rudnik import cli, conf, detect, local, vendors
 
 UNKNOWN_VERSION = detect.UNKNOWN_VERSION
 LOGIN_KEYS = {"token": ("name",), "file": ("path", "holds"), "key": ("name",)}
+# A model server's: nothing to carry (spec 249); the literal above types its values too narrowly for ().
+LOGIN_KEYS[local.KIND] = ()  # pyright: ignore[reportArgumentType]
 REFUSED_AS = "a login the kit cannot carry"
 KEYS = "keys.env"
 READY, REFUSED, MISSING = "ready", "refused", "missing"
@@ -46,13 +48,15 @@ MISTYPED = object()  # a login-file field whose parent is not a JSON object
 Keys = Callable[[], KeyFile]  # keys.env, read at the first look into it (spec 143)
 
 
-def table() -> conf.Table:
-    """The shipped vendor table with the user's [vendors.<name>] tables laid over it."""
-    mine = conf.load().get("vendors", {})
+def table(found: conf.Table | None = None) -> conf.Table:
+    """The shipped vendor table, the user's [vendors.<name>] over it, and the local seat's row (found: init's find)."""
+    # found.toml, then init's own find, then config.toml: what the user set wins.
+    loaded = conf.merge(conf.merge(conf.found(), {"seats": found or {}}), conf.mine())
+    mine, given = loaded.get("vendors", {}), loaded.get("seats", {})
     if not conf.is_table(mine):
         raise cli.Refused(f"{conf.mine_path()}: [vendors] must be a table")
     shipped: conf.Table = dict(vendors.load())
-    return conf.merge(shipped, mine)
+    return local.lay(conf.merge(shipped, mine), given if conf.is_table(given) else {})
 
 
 def keys_path() -> Path:
@@ -174,6 +178,7 @@ class Vendor:
     login: Login
     problems: tuple[str, ...]
     off: bool = False  # config.toml switches it off, or it logs in with an off token seat's token
+    endpoint: tuple[str, str] = ("", "")  # a `url` seat's url and model (spec 249)
 
 
 def _string(
@@ -251,7 +256,9 @@ def _vendor(entry: object) -> Vendor:
     table: Mapping[str, object] = entry if conf.is_table(entry) else {}
     problems: list[str] = []
     family = _string(table, "family", "family", problems, required=True)
-    command = _words(table, "command", "command", problems, required=True)
+    login = _login(table.get("login"), problems)
+    asked = login.kind == local.KIND  # the kit asks it itself: it has no CLI
+    command = _words(table, "command", "command", problems, required=not asked)
     # A command mistyped past its first word still names the binary, so the seat is listed and says so.
     raw = table.get("command")
     first: object = raw[0] if isinstance(raw, list) and raw else None
@@ -262,13 +269,14 @@ def _vendor(entry: object) -> Vendor:
         writes=_flag(table, "writes", problems, default=False),
         metered=_flag(table, "metered", problems, default=False),
         pinned=_flag(table, "pinned", problems, default=True),
-        login=_login(table.get("login"), problems),
+        login=login,
         problems=tuple(problems),
+        endpoint=local.endpoint(table),
     )
 
 
-def typed() -> dict[str, Vendor]:
-    rows = {seat: _vendor(row) for seat, row in table().items()}
+def typed(found: conf.Table | None = None) -> dict[str, Vendor]:
+    rows = {seat: _vendor(row) for seat, row in table(found).items()}
     off = {seat for seat, row in rows.items() if detect.off(seat, row.login.kind)}
     tokens = {rows[seat].login.name for seat in off if rows[seat].login.kind == "token"}
     shared = {seat for seat, row in rows.items() if row.login.name in tokens - {""}}
@@ -291,7 +299,7 @@ def _relogin(login: Login) -> str:
         return f"run `{login.make}` (it writes {login.path})"
     if login.kind == "key":
         return f"put {login.make} in {_keys_file()} as {login.name}=<key>"
-    return ""
+    return f"set {login.make}" if login.kind == local.KIND else ""
 
 
 def relogin(name: str) -> str:
@@ -332,6 +340,8 @@ def _need(
         return _key_need(vendor, path, env, keys)
     if vendor.login.kind == "token":
         return _token_need(vendor.login, env, keys)
+    if vendor.login.kind == local.KIND:
+        return "" if vendor.endpoint[1] else f"no model: {_relogin(vendor.login)}"
     return _file_need(vendor.login, env)
 
 
@@ -353,14 +363,18 @@ def _seat(
         shutil.which(vendor.binary, path=search) if vendor.binary and search else None
     )
     # An off seat is listed by its binary: listing a key seat by its key would look the key up.
-    if not (path if vendor.off else _listed(vendor.login, path, env, keys)):
+    if vendor.login.kind == local.KIND:
+        listed: object = vendor.endpoint[0]
+    else:
+        listed = path if vendor.off else _listed(vendor.login, path, env, keys)
+    if not listed:
         return None
     need = detect.OFF if vendor.off else _need(name, vendor, path, env, keys)
     return Seat(
         family=vendor.family or UNKNOWN_VERSION,
         writes=vendor.writes,
         metered=vendor.metered,
-        via="key" if vendor.login.kind == "key" else "cli",
+        via=vendor.login.kind if vendor.login.kind in ("key", local.KIND) else "cli",
         version=detect.version(path, env) if path and versions else UNKNOWN_VERSION,
         state="needs" if need else "ready",
         need=need,
@@ -369,11 +383,14 @@ def _seat(
 
 
 def found(
-    env: Mapping[str, str] = os.environ, *, versions: bool = True
+    env: Mapping[str, str] = os.environ,
+    *,
+    versions: bool = True,
+    endpoints: conf.Table | None = None,
 ) -> dict[str, Seat]:
     """{name: seat} for every vendor whose binary or key is here; env alone gives PATH, HOME and every variable."""
     keys = functools.cache(_read_keys)
-    rows = typed()
+    rows = typed(endpoints)
     # No seat runs an off seat's CLI, even one that runs through it (DeepSeek's key through `claude`; spec 143).
     shut = {row.binary for row in rows.values() if row.off}
     return {

@@ -1,10 +1,13 @@
-"""Land specs written by hand: `rudnik push [project] <file.md>...` checks them as a planner's answer and numbers them."""
+"""Land work done by hand: `rudnik push [project] <file.md>...` numbers specs; with no file, the commit checked out here, gated."""
 
+import subprocess
 import sys
 from pathlib import Path
 
-from rudnik import cli, order, plan, plancheck, project, spec
+from rudnik import cli, conf, gate, order, plan, plancheck, project, spec
 from rudnik.verbs.plan import chosen
+
+HELD = "refs/rudnik/push"  # a commit pushed by hand, held in the kit's clone (spec 250)
 
 
 def _planned(path: Path) -> dict[str, object]:
@@ -24,9 +27,79 @@ def _planned(path: Path) -> dict[str, object]:
     return {"id": path.stem, "slug": path.stem, "needs": needs, "text": body}
 
 
+def _out(name: str, *args: str) -> str:
+    done = project.git(name, *args)
+    if done.returncode != 0:
+        raise cli.Refused(f"git {args[0]}: {cli.one_line(done.stderr.strip())}")
+    return done.stdout.strip()
+
+
+def _landing(name: str, sha: str, mine: set[str], base: str, main: str) -> str:
+    """sha, or sha merged with main when what main gained since base touches none of mine, sha's paths."""
+    if main == base:
+        return sha
+    merged = project.git(name, "merge-tree", "--write-tree", main, sha)
+    if merged.returncode or mine & set(_paths(name, base, main)):
+        raise cli.Refused(f"{name}: main moved onto a file {sha[:12]} changes: pull")
+    tree, message = merged.stdout.split("\n", 1)[0], f"Merge main into {sha[:12]}"
+    who = ["-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost", "commit-tree"]
+    return _out(name, *who, tree, "-p", main, "-p", sha, "-m", message)
+
+
+def _paths(name: str, base: str, sha: str) -> list[str]:
+    return gate.changed(project.main(name), base, sha).splitlines()
+
+
+def _commit(name: str, here: Path) -> int:
+    """Here's HEAD onto main, one push of a project at a time: they share HELD and the gate's folder."""
+    folder = conf.state_dir() / name / "push"
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        with conf.locked(folder):
+            return _land(name, here, folder)
+    except subprocess.TimeoutExpired as err:  # a stalled git: refused, no trace
+        raise cli.Refused(f"{name}: {cli.one_line(str(err))}") from err
+
+
+def _land(name: str, here: Path, folder: Path) -> int:
+    """Here's HEAD gated once, merged with main, pushed only while main takes it."""
+    project.fetch(name)
+    _ = _out(name, "fetch", "-q", str(here.resolve()), f"+HEAD:{HELD}")
+    sha = _out(name, "rev-parse", HELD)
+    done = project.git(name, "merge-base", "origin/main", sha)
+    base, line = done.stdout.strip(), ""
+    if done.returncode:
+        raise cli.Refused(f"{name}: {here} holds no clone of {name}")
+    mine = set(_paths(name, base, sha))
+    if any(p.startswith(("specs/", '"specs/')) for p in mine):
+        raise cli.Refused(f"{sha[:12]} changes specs/: push a spec as <file.md>")
+    for _ in range(order.ATTEMPTS):
+        main = _out(name, "rev-parse", "origin/main")
+        if project.git(name, "merge-base", "--is-ancestor", sha, main).returncode == 0:
+            print(f"{name}: main holds {sha[:12]} already")
+            return 0
+        landing = _landing(name, sha, mine, base, main)
+        line = line or gate.check(name, project.main(name), landing, main, folder)
+        if line != "green":
+            sys.stderr.write(f"rudnik: {name}: the gate on {sha[:12]}: {line}\n")
+            raise cli.Refused(f"{name}: not green on {sha[:12]}; nothing pushed")
+        to = f"{landing}:refs/heads/main"
+        pushed = project.git(name, "push", "--porcelain", "origin", to)
+        if pushed.returncode == 0:
+            _ = _out(name, "update-ref", "refs/remotes/origin/main", landing)
+            print(f"{name}: main is now at {landing}")
+            return 0
+        if not any(word in pushed.stdout for word in order.MOVED):
+            raise cli.Refused(f"git push: {cli.one_line(pushed.stderr.strip())}")
+        project.fetch(name)
+    raise order.Busy(f"{name}: main moved under each of {order.ATTEMPTS} pushes")
+
+
 def main(args: list[str]) -> int:
     names = [arg for arg in args if not arg.endswith(".md")]
-    if len(names) == len(args) or args[: len(names)] != names:
+    if len(names) == len(args):
+        return _commit(chosen("push", names), Path.cwd())
+    if args[: len(names)] != names:
         raise cli.Refused("push takes [project] <file.md>...: the project first")
     name, paths = chosen("push", names), [Path(arg) for arg in args[len(names) :]]
     answer: dict[str, object] = {"specs": [_planned(path) for path in paths]}

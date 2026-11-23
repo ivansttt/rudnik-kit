@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
 
-from rudnik import cli, creds, feature, role, route, spec
+from rudnik import cli, creds, feature, plan, review, role, route, spec
 
 from rudnik.handover import _host_git, _repo_git, give, install, setup, take  # noqa: F401  # pyright: ignore[reportPrivateUsage]  # isort: skip
 
@@ -42,6 +42,11 @@ def round(f: feature.Feature) -> str:
             return f"cannot setup failed: {cli.one_line(why)}"
         with _hold(f) as status:
             status["set_up"] = True
+    with _hold(f) as status:  # a capped turn stops.turn handed on: `<code> <why>`
+        code, _, why = str(status.pop("mend", "")).partition(" ")
+    if code and (said := plan.mend(f, why, code)) != "again":
+        return said
+    review.read(f)
     status = f.status
     sessions = _sessions(status)
     ask = partial(
@@ -118,7 +123,7 @@ def _answer(f: feature.Feature, got: role.Result, head: str | None) -> str:
         return f"wait {until} {got.code or 'paused'} {why}"
     blocked = _blocked(f)
     if blocked is not None:
-        return f"blocked {blocked}"
+        return plan.mend(f, blocked)
     if got.state == "timeout" and head:
         return "again cut off by the clock"
     if got.state == "timeout":

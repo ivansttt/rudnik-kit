@@ -15,7 +15,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from rudnik import call, cli, conf, reach
-from rudnik.mounts import (  # DEFAULT_BASE, base_of and gives_gpu are read as sandbox.<name> too
+from rudnik.mounts import (  # DEFAULT_BASE, base_of, gives_gpu and node_of are read as sandbox.<name> too
     DEFAULT_BASE,  # noqa: F401
     _gpu,  # pyright: ignore[reportPrivateUsage]
     _image,  # pyright: ignore[reportPrivateUsage]
@@ -23,6 +23,7 @@ from rudnik.mounts import (  # DEFAULT_BASE, base_of and gives_gpu are read as s
     _project,  # pyright: ignore[reportPrivateUsage]
     base_of,  # noqa: F401
     gives_gpu,  # noqa: F401
+    node_of,  # noqa: F401
 )
 from rudnik.sweep import (  # QUERY_SECONDS, _owners and _sweep are read as sandbox.<name> too
     OWNER_LABEL,
@@ -149,7 +150,6 @@ def wrapper(
     _ = _sweep(runtime)
     names: list[str] = []
     own = _name(kind)
-    joins = reach.joins(own) if passes is not None else ([], {})
 
     def wrap(cmd: list[str], env: dict[str, str]) -> list[str]:
         name = _name(kind)
@@ -157,7 +157,7 @@ def wrapper(
         return _container(runtime, cmd, tree, kind, env, home, deps, name, None, joins)
 
     with (
-        reach.egress(runtime, tree, own, passes),
+        reach.egress(runtime, tree, own, passes) as joins,
         reach.ending(lambda: _end_all(runtime, names), "its containers"),
     ):
         yield wrap

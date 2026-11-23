@@ -3,13 +3,16 @@ a rule that names a flaw by definition, blocks. Every other new finding is a not
 finding is matched by what it says, not by its line, so an edit above an old finding leaves it old. The tools: ruff,
 shellcheck, basedpyright, and PMD and CPD for Java (spec 171), which run no build: Error Prone, Infer and SpotBugs would
 run the branch's code outside the sandbox. cpd reads every Java file, as basedpyright does: a copy shows only among those.
+gitleaks names a secret in a changed file and osv-scanner a known vulnerability of a changed lockfile's packages (spec 279).
 
 Install it beside the core: `uv tool install --force <checkout> --with <checkout>/plugins/analysers`.
 """
 
 import fnmatch
 import functools
+import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -20,7 +23,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from xml.etree import ElementTree  # expat: no external entity, expansion capped
 
-from rudnik import conf
+from rudnik import conf, project
 
 TOOLS = Path(__file__).with_name("tools.toml")
 TIMEOUT_SECONDS = 300
@@ -28,8 +31,9 @@ MAX_NOTES = 20
 SYMBOL_STARTS = ("def ", "class ", "async def ")
 FILES = "{files}"
 
-# What a reader reads of one finding in a tool's output: (rule, filename, line, message).
-Said = tuple[str, str, int, str]
+# What a reader reads of one finding in a tool's output: (rule, filename, line, message), and for one that names no line the
+# symbol it is about (osv-scanner's package), so the pairing by line text, which a line 0 leaves empty, still tells them apart.
+Said = tuple[str, str, int, str] | tuple[str, str, int, str, str]
 
 
 class CouldNotRunError(Exception):
@@ -56,6 +60,7 @@ class Tool:
     blocks: list[str]
     exits: tuple[int, ...]
     whole: bool
+    each: bool
 
 
 def ruff_json(output: str) -> list[Said]:
@@ -152,12 +157,65 @@ def cpd_xml(output: str) -> list[Said]:
         raise CouldNotRunError(f"its output is not CPD's XML: {err}") from err
 
 
+def gitleaks_json(output: str) -> list[Said]:
+    """gitleaks' `--report-format json`: a list of {RuleID, Description, StartLine, File, Secret}. The message names the
+    secret by the first 12 hex digits of its sha256, never by itself, so a secret swapped for another on its line is new."""
+    try:
+        items: list[dict[str, object]] = json.loads(output)
+        return [
+            (
+                str(i["RuleID"]),
+                str(i["File"]),
+                int(i["StartLine"]),  # pyright: ignore[reportArgumentType] -- a bad shape is caught
+                f"{i['Description']} (secret sha256 {hashlib.sha256(str(i['Secret']).encode('utf-8')).hexdigest()[:12]})",
+            )
+            for i in items
+        ]
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as err:
+        raise CouldNotRunError(f"its output is not gitleaks' JSON: {err}") from err
+
+
+def osv_json(output: str) -> list[Said]:
+    """osv-scanner's `--format json`: one finding for each group of a lockfile's package (a vulnerability under its aliases,
+    PYSEC and GHSA), its first id sorted the rule, at line 0 (it names no line). No output is a lockfile holding no
+    package (osv-scanner exits 128): nothing to find."""
+    if not output.strip():
+        return []
+    try:
+        found: list[Said] = []
+        for result in json.loads(output)["results"]:
+            for item in result["packages"]:
+                said = {
+                    str(v["id"]): str(v.get("summary") or v["id"])
+                    for v in item["vulnerabilities"]
+                }
+                groups = item.get("groups") or [{"ids": [each]} for each in said]
+                name = str(item["package"]["name"])
+                package = f"{name} {item['package'].get('version', '')}".strip()
+                for ids in (sorted(str(each) for each in g["ids"]) for g in groups):
+                    text = next((said[each] for each in ids if each in said), ids[0])
+                    found.append(
+                        (
+                            ids[0],
+                            str(result["source"]["path"]),
+                            0,
+                            f"{package}: {text}",
+                            name,
+                        )
+                    )
+        return found
+    except (ValueError, LookupError, TypeError, AttributeError, RecursionError) as err:
+        raise CouldNotRunError(f"its output is not osv-scanner's JSON: {err}") from err
+
+
 READERS: dict[str, Callable[[str], list[Said]]] = {
     "ruff_json": ruff_json,
     "shellcheck_json1": shellcheck_json1,
     "basedpyright_json": basedpyright_json,
     "sarif": sarif,
     "cpd_xml": cpd_xml,
+    "gitleaks_json": gitleaks_json,
+    "osv_json": osv_json,
 }
 
 
@@ -187,9 +245,9 @@ def _tool(name: str, table: object) -> Tool:
     if not isinstance(reader, str) or reader not in READERS:
         raise CouldNotRunError(f"its reader {reader!r} is none of {sorted(READERS)}")
     command, files = _words(table, "command"), _words(table, "files")
-    whole = table.get("whole", False)
-    if not isinstance(whole, bool):
-        raise CouldNotRunError("its whole is not a boolean")
+    whole, each = table.get("whole", False), table.get("each", False)
+    if not isinstance(whole, bool) or not isinstance(each, bool):
+        raise CouldNotRunError("its whole or each is not a boolean")
     return Tool(
         name,
         command,
@@ -198,7 +256,43 @@ def _tool(name: str, table: object) -> Tool:
         _words(table, "blocks"),
         _exits(table),
         whole,
+        each,
     )
+
+
+def unset() -> str | None:
+    """The analysers this box cannot run, for doctor (spec 272): each table's first command word not on PATH, named once;
+    None when every one is found. A judge with a missing tool only notes it to the reviewer, so the owner learns it here.
+    Only a table whose files some project on this box holds at origin/main counts (spec 280): a Python project's box is
+    not told of pmd; a box with no project, or one whose tree doctor cannot read, hears of every table."""
+    held = _held()
+    words: set[str] = set()
+    for table in _tables().values():
+        try:
+            tool = _tool("unset", table)
+        except CouldNotRunError:
+            continue  # the judge names a broken table itself, as a note
+        wanted = held is None or _matching(tool, held)
+        if wanted and shutil.which(tool.command[0]) is None:
+            words.add(tool.command[0])
+    if not words:
+        return None
+    return f"not on PATH, so never run: {', '.join(sorted(words))}; the README's analysers line says how to get each"
+
+
+def _held() -> list[str] | None:
+    """Every file the projects on this box hold at origin/main as last fetched; None when there is no project or any
+    project's tree cannot be read, so that every table counts."""
+    names = project.projects() if conf.state_path().is_dir() else []
+    if not names:
+        return None
+    held: list[str] = []
+    for name in names:
+        done = project.git(name, "ls-tree", "-r", "-z", "--name-only", "origin/main")
+        if done.returncode != 0:
+            return None  # an unreadable tree is not an empty one: name every table
+        held += [path for path in done.stdout.split("\0") if path]
+    return held
 
 
 def _tables() -> conf.Table:
@@ -267,8 +361,12 @@ def _lines(path: Path) -> list[str]:
 
 
 def _run(tool: Tool, root: Path, paths: list[str]) -> list[Finding]:
-    """The tool's findings on paths (relative to root), run in root."""
-    words = [w for word in tool.command for w in (paths if word == FILES else [word])]
+    """The tool's findings on paths (relative to root), run in root: once a path for a tool that reads one (each)."""
+    if tool.each and len(paths) > 1:
+        return [found for path in paths for found in _run(tool, root, [path])]
+    # A path that starts with - is read as an option (a branch's `--help` file would stop the scan): ./ keeps it a path.
+    named = [f"./{p}" if p.startswith("-") else p for p in paths]
+    words = [w for word in tool.command for w in (named if word == FILES else [word])]
     try:
         output = _call(words, root, exits=tool.exits).decode(errors="replace")
     except subprocess.CalledProcessError as err:  # a crash, or a signal (negative)
@@ -279,13 +377,19 @@ def _run(tool: Tool, root: Path, paths: list[str]) -> list[Finding]:
         raise CouldNotRunError(f"over {TIMEOUT_SECONDS} s") from err
     except OSError as err:
         raise CouldNotRunError(str(err)) from err
+    return _findings(tool, root, output)
+
+
+def _findings(tool: Tool, root: Path, output: str) -> list[Finding]:
+    """The tool's output read into findings, each with its symbol and line text from root's files."""
     texts: dict[str, list[str]] = {}
     found: list[Finding] = []
-    for rule, filename, line, message in tool.reader(output):
+    for rule, filename, line, message, *about in tool.reader(output):
         path = _relative(root, filename)
         if path not in texts:
             texts[path] = _lines(root / path)
         symbol, text = _symbol_and_text(texts[path], line)
+        symbol = about[0] if about else symbol
         found.append(Finding(tool.name, rule, path, symbol, text, message, line))
     return found
 

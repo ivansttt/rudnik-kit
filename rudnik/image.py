@@ -6,6 +6,7 @@ puts in /deps; it holds no pytest, Rust or Go. A project that needs more names i
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -20,32 +21,56 @@ DISTRIBUTION = (
     " git curl ca-certificates python3 python3-venv python3-pip just nodejs npm"
     " && rm -rf /var/lib/apt/lists/*"
 )
+# A project's Node (spec 276): the newest release of its major from nodejs.org, its sum checked, ahead of Debian's on PATH.
+NODE = (
+    # The sed turns Debian's name for each architecture into the one Node's tarballs use (arm64 and s390x are the same).
+    "RUN url=https://nodejs.org/dist/latest-v{major}.x && arch=$(dpkg --print-architecture | sed 's/amd64/x64/;s/armhf/armv7l/;s/ppc64el/ppc64le/')"
+    ' && cd /tmp && curl -fsSLO $url/SHASUMS256.txt && file=$(grep -o "node-v[0-9.]*-linux-$arch.tar.gz" SHASUMS256.txt)'
+    ' && curl -fsSLO $url/$file && grep " $file\\$" SHASUMS256.txt | sha256sum -c -'
+    " && tar -xzf $file -C /usr/local --strip-components=1 && rm $file SHASUMS256.txt"
+)
 TAG_HEX = 12
 BUILD_SECONDS = 1800.0
 
 
-def containerfile(found: Mapping[str, seats.Seat], base: str | None = None) -> str:
-    """FROM base, the distribution's tools, then one RUN a binary of a ready seat, sorted by binary."""
+class Failed(cli.Refused):
+    """An image build that failed (spec 276); its words name that build's own log."""
+
+
+def containerfile(
+    found: Mapping[str, seats.Seat], base: str | None = None, node: str | None = None
+) -> str:
+    """FROM base, the distribution's tools, the project's Node, then one RUN a binary of a ready seat, sorted by binary."""
     lines = _install_lines(found, seats.table())
     runs = [f"RUN {lines[binary]}" for binary in sorted(lines)]
-    return "\n".join([f"FROM {base or BASE}", DISTRIBUTION, *runs]) + "\n"
+    nodes = [NODE.format(major=node)] if node else []
+    return "\n".join([f"FROM {base or BASE}", DISTRIBUTION, *nodes, *runs]) + "\n"
 
 
 def tag(text: str) -> str:
     return "rudnik:" + hashlib.sha256(text.encode()).hexdigest()[:TAG_HEX]
 
 
-def ensure(base: str | None = None, project: str | None = None) -> str:
+def for_project(name: str) -> None:
+    """The project's own image, from its `from` and its Node (spec 276), built and recorded unless it has none."""
+    base, node = sandbox.base_of(name), sandbox.node_of(name)
+    if conf.load().get("sandbox") != "none" and (base is not None or node is not None):
+        _ = ensure(base, name, node)
+
+
+def ensure(
+    base: str | None = None, project: str | None = None, node: str | None = None
+) -> str:
     """Build the image of the seats found unless the runtime has its tag, and record it in found.toml.
 
     A project's own base goes to `images.<project>` alone; the default goes to `image` and `image_from`, and drops
     the project's record left from an earlier base.
     """
-    if base is not None and project is None:
+    if (base is not None or node is not None) and project is None:
         raise ValueError(
-            f"an image from {base} is recorded under a project; none was given"
+            f"an image from {base} with Node {node} is recorded under a project; none was given"
         )
-    text = containerfile(seats.found(), base)
+    text = containerfile(seats.found(), base, node)
     name = tag(text)
     runtime = _runtime()
     if not identity(name, runtime):
@@ -54,11 +79,12 @@ def ensure(base: str | None = None, project: str | None = None) -> str:
         table = conf.found()
         images = table.get("images")
         records = dict(images) if conf.is_table(images) else {}
-        if base is None:
+        if base is None and node is None:
             table["image"], table["image_from"] = name, BASE
             _ = records.pop(project or "", None)
         else:
-            records[project or ""] = {"from": base, "tag": name}
+            record = {"from": base, "node": node, "tag": name}
+            records[project or ""] = {k: v for k, v in record.items() if v is not None}
         if records:
             table["images"] = records
         else:
@@ -130,7 +156,10 @@ def identity(name: str, runtime: str = "") -> str:
 
 def _build(runtime: str, text: str, name: str) -> None:
     """Build from text in an empty context; a failure is refused with the log's path."""
-    log = conf.state_dir() / "image-build.log"
+    log = (
+        conf.state_dir()
+        / f"image-build-{name.removeprefix('rudnik:')}-{os.getpid()}.log"
+    )
     with (
         tempfile.TemporaryDirectory() as context,
         log.open("w", encoding="utf-8") as out,
@@ -147,10 +176,9 @@ def _build(runtime: str, text: str, name: str) -> None:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as err:
-            raise cli.Refused(
-                f"building {name} failed: {err}; the log is {log}"
-            ) from err
+            raise Failed(f"building {name} failed: {err}; the log is {log}") from err
     if done.returncode != 0:
-        raise cli.Refused(
+        raise Failed(
             f"building {name} failed (exit {done.returncode}); the log is {log}"
         )
+    log.unlink(missing_ok=True)

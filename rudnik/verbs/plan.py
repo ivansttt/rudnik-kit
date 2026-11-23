@@ -1,6 +1,6 @@
-"""Cut the first open line of a project's PLAN.md into specs, or one question."""
+"""Cut the first open line of a project's PLAN.md into specs, or one question; a spec stopped three times first."""
 
-from rudnik import cli, plan, project
+from rudnik import cli, plan, project, split
 
 
 def chosen(verb: str, names: list[str]) -> str:
@@ -18,5 +18,9 @@ def chosen(verb: str, names: list[str]) -> str:
 
 def main(args: list[str]) -> int:
     # A model's or a seat's words may hold line breaks; what the verb prints is one line.
-    print(cli.one_line(plan.cut(chosen("plan", args)).said))
+    name = chosen("plan", args)
+    stopped = split.due(name)  # a spec stopped three times first (spec 255)
+    print(
+        cli.one_line((split.split(name, stopped) if stopped else plan.cut(name)).said)
+    )
     return 0

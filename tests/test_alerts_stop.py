@@ -356,10 +356,10 @@ def test_a_stop_reaches_the_phone_once_and_a_wait_never(
         assert "rudnik: a test message" in (test.title, test.body), test
         assert test.headers.get("priority") == "high", test
 
-        # Bounded growth: the plug-in grows by at most 15 lines over main's 155 (spec 189); rudnik/ not at all, which
-        # tests/test_module_budget.py holds.
+        # Bounded growth: the plug-in grows by at most 15 lines over main's 155 (spec 189) and 6 for unset() (spec 219);
+        # rudnik/ only by the grants of its module budget.
         plugin = HERE.parent / "plugins" / "alerts" / "rudnik_alerts" / "__init__.py"
-        assert len(plugin.read_text(encoding="utf-8").splitlines()) <= 170, plugin
+        assert len(plugin.read_text(encoding="utf-8").splitlines()) <= 176, plugin
 
         # The fleet (spec 169): the board installed beside alerts, a project with a remote. A first tick pushes this home's
         # card (alerts ticks before the board) and, alone and live, sends nothing.

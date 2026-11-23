@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from importlib.metadata import EntryPoint
 from pathlib import Path
 
-from rudnik import build, cli, conf, detect, feature, project, sandbox
+from rudnik import build, cli, conf, detect, feature, project, review, sandbox
 
 GIT_SECONDS = 120
 TAIL_LINES = 40
@@ -39,6 +39,9 @@ FAILED, FAILED_BYTES, FAILED_UNITS = ".rudnik-failed", 64 * 1024, 100
 UNIT = re.compile(r"[^\s\x00-\x1f\x7f-\x9f]{1,200}")
 At = tuple[Path, Path, Path, Path]  # tree, deps, setup.log, gate.log
 NAMED = ("flaky", "main_red")
+KEEP_BYTES = (
+    20 * 1024 * 1024
+)  # what a run may leave to keep in all (spec 291): shots, never a build
 
 
 def run(f: feature.Feature) -> tuple[str, Record]:
@@ -122,8 +125,12 @@ def check(
     base: str,
     folder: Path,
     only: Sequence[str] = (),
+    command: str | None = None,
+    keep: str = "",
 ) -> str:
-    """The gate's line on commit of repo, cloned into folder/tree and set up into folder/deps, as the gate does."""
+    """The gate's line on commit of repo, cloned into folder/tree and set up into folder/deps, as the gate does; command,
+    when given, runs in place of the project's check (spec 287), in the same sandbox; keep, when given, names a folder
+    of the tree whose files the run made are copied to folder/keep before the tree goes (spec 291)."""
     state = conf.state_dir().resolve()
     home, tree = state / project_name, folder / "tree"
     if home.parent != state or not folder.resolve().is_relative_to(home):
@@ -133,9 +140,13 @@ def check(
     linked = [str(path) for path in at if path.is_symlink()]
     if linked:
         return f"cannot {', '.join(linked)} is a link, not inside {home}"
+    if keep and (Path(keep).name != keep or keep in (".", "..")):
+        return f"cannot keep {keep!r} is not one folder name"
     try:
-        return _set_up_and_check(project_name, repo, base, commit, *at, only)
+        return _set_up_and_check(project_name, repo, base, commit, *at, only, command)
     finally:
+        if keep:
+            _kept(tree / keep, folder / keep)
         _remove(tree)
 
 
@@ -171,7 +182,7 @@ def _run_named(f: feature.Feature, main: str, merge: str, at: At) -> tuple[str, 
     if not line.startswith(("red", "green")):
         return line, {}
     if line == "green" or not set(units) <= set(_failed(at[0])):  # main must name them
-        return first, {}
+        return review.heard(f, first, units), {}
     return "green", {"main_red": units}
 
 
@@ -247,6 +258,7 @@ def _set_up_and_check(
     setup_log: Path,
     log: Path,
     only: Sequence[str] = (),
+    command: str | None = None,
 ) -> str:
     """Clone repo at commit into tree, set it up into deps with the network, then run the check in it with none."""
     try:
@@ -262,7 +274,7 @@ def _set_up_and_check(
         minutes = _minutes()
         start = log.stat().st_size if log.exists() else 0
         code = sandbox.run(
-            ["sh", "-c", str(project.settings(project_name)["check"])],
+            ["sh", "-c", command or str(project.settings(project_name)["check"])],
             tree,
             "gate",
             timeout=minutes * 60,
@@ -321,6 +333,22 @@ def _minutes() -> float:
             f"{conf.mine_path()}: limits.gate.minutes is not a positive number"
         )
     return float(minutes)
+
+
+def _kept(made: Path, to: Path) -> None:
+    """to holds made's regular files alone, as the untrusted run left them: no link, nothing past KEEP_BYTES in all."""
+    _remove(to)
+    room = KEEP_BYTES
+    for root, _, files in (
+        os.walk(made) if made.is_dir() and not made.is_symlink() else []
+    ):
+        for path in (Path(root) / name for name in sorted(files)):
+            size = path.lstat().st_size
+            if path.is_symlink() or not path.is_file() or size > room:
+                continue
+            room -= size
+            (to / path.relative_to(made)).parent.mkdir(parents=True, exist_ok=True)
+            _ = shutil.copyfile(path, to / path.relative_to(made))
 
 
 def _remove(scratch: Path) -> None:

@@ -42,6 +42,8 @@ TOOLS = {
 }
 
 UNIT = "rudnik.service"
+BOARD_UNIT = "rudnik-board.service"
+BACK_UNIT = "rudnik-back.service"
 VENDOR_KEY = "kit-service-anthropic-key"
 TOKEN = "kit-service-github-token"
 NO_BUS = "Failed to connect to bus: No medium found"
@@ -72,6 +74,8 @@ elif sub == "is-active":
     print("active")
 elif sub == "status":
     print("* rudnik.service - rudnik\n     Active: active (running)")
+elif sub == "show":
+    print((HOME / "result").read_text() if (HOME / "result").exists() else "success")
 sys.exit(0)
 """
 
@@ -201,6 +205,7 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
     monkeypatch.setenv("LOGNAME", "kit")
 
     unit_path = home / ".config" / "systemd" / "user" / UNIT
+    board_path = unit_path.with_name(BOARD_UNIT)
     systemctl, loginctl = tmp / "systemctl", tmp / "loginctl"
     systemctl.mkdir()
     loginctl.mkdir()
@@ -287,6 +292,9 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
     assert _calls(systemctl)[calls.index(reload)]["unit"], (
         "the reload ran before the unit was written"
     )
+    # No board plug-in installed: no board unit, and systemctl never hears of one (spec 224).
+    assert not board_path.exists(), board_path.read_text(encoding="utf-8")
+    assert not any(BOARD_UNIT in argv for argv in calls), calls
 
     pushes = [line for line in lines if line.startswith("push (as the service):")]
     assert len(pushes) == 1, said
@@ -312,13 +320,99 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
     ), later
     assert not unit_path.exists(), said
 
+    # The board plug-in installed (spec 224): install writes the board's unit beside the loop's, from the same text.
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    before = len(_calls(systemctl))
+    code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
+    assert code == 0, said
+    assert unit_path.is_file() and board_path.is_file(), said
+    board = board_path.read_text(encoding="utf-8")
+    starts = _settings(board, "ExecStart")
+    assert len(starts) == 1, board
+    board_command = shlex.split(starts[0].lstrip("-@:+!"))
+    assert board_command[0] == command[0], board
+    assert board_command[1:] == ["board"], board
+    environment = _environment(board)
+    assert set(environment) == COPIED, board
+    for name in COPIED:
+        assert environment[name] == installer[name], (name, board)
+    for secret in (VENDOR_KEY, TOKEN, str(agent)):
+        assert secret not in board, (secret, board)
+    later = [call["argv"] for call in _calls(systemctl)][before:]
+    board_enable = ["--user", "enable", "--now", BOARD_UNIT]
+    assert reload in later and board_enable in later, later
+    assert later.index(reload) < later.index(board_enable), later
+    # No update plug-in installed: no put-back unit, and the loop's unit names none (spec 275).
+    back_path = unit_path.with_name(BACK_UNIT)
+    assert not back_path.exists() and not _settings(
+        unit_path.read_text(encoding="utf-8"), "OnFailure"
+    )
+
+    # The update plug-in installed too (spec 275): rudnik-back.service beside the loop's unit, written but never enabled or
+    # started, and the loop's unit names it as its OnFailure with a start limit of five starts a minute.
+    assert kit.plugin("update", site, monkeypatch) == "rudnik_update"
+    before = len(_calls(systemctl))
+    code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
+    assert code == 0, said
+    loop_unit = unit_path.read_text(encoding="utf-8")
+    assert _settings(loop_unit, "OnFailure") == [BACK_UNIT], loop_unit
+    assert _settings(loop_unit, "StartLimitIntervalSec") == ["60"], loop_unit
+    assert _settings(loop_unit, "StartLimitBurst") == ["5"], loop_unit
+    assert _settings(board_path.read_text(encoding="utf-8"), "OnFailure") == []
+    later = [call["argv"] for call in _calls(systemctl)][before:]
+    assert not any(BACK_UNIT in argv for argv in later), later
+    back_unit = back_path.read_text(encoding="utf-8")
+    assert _settings(back_unit, "Type") == ["oneshot"], back_unit
+    # OnFailure starts it at each failed start of the loop: with a start limit of its own it would be spent before the loop's.
+    assert _settings(back_unit, "StartLimitIntervalSec") == ["0"], back_unit
+    for secret in (VENDOR_KEY, TOKEN, str(agent)):
+        assert secret not in back_unit, (secret, back_unit)
+
+    def words(value: str) -> list[str]:
+        """A unit's command line as systemd runs it: its words, `$$` and `%%` undone."""
+        return [w.replace("$$", "$").replace("%%", "%") for w in shlex.split(value)]
+
+    def condition() -> int:
+        (value,) = _settings(back_unit, "ExecCondition")
+        return subprocess.run(words(value), env={"PATH": path}, check=False).returncode
+
+    # The condition holds only with the update plug-in's script in the state folder and the loop's unit at its start limit;
+    # then the start runs that script, and the loop's unit is reset and started.
+    script = Path(installer["RUDNIK_STATE"]) / "update" / "back.sh"
+    marker = tmp / "put-back-ran"
+    assert condition() != 0
+    script.parent.mkdir(parents=True, exist_ok=True)
+    _ = script.write_text(f"echo ran > {shlex.quote(str(marker))}\n", encoding="utf-8")
+    assert condition() != 0
+    _ = (systemctl / "result").write_text("start-limit-hit\n", encoding="utf-8")
+    assert condition() == 0
+    (start,) = _settings(back_unit, "ExecStart")
+    assert subprocess.run(words(start), env={"PATH": path}, check=False).returncode == 0
+    assert marker.read_text(encoding="utf-8") == "ran\n"
+    posts = [words(value)[1:] for value in _settings(back_unit, "ExecStartPost")]
+    assert posts == [["--user", "reset-failed", UNIT], ["--user", "start", UNIT]], posts
+
+    # remove: every unit stopped, disabled and gone; the put-back unit, never enabled, is only deleted.
+    before = len(_calls(systemctl))
+    code, _, said = _rudnik(capsys, monkeypatch, "service", "remove")
+    assert code == 0, said
+    later = [call["argv"] for call in _calls(systemctl)][before:]
+    assert any(
+        "--user" in argv and "disable" in argv and BOARD_UNIT in argv for argv in later
+    ), later
+    assert not any(BACK_UNIT in argv for argv in later), later
+    assert not unit_path.exists() and not board_path.exists(), said
+    assert not back_path.exists(), said
+
     # Lingering off (spec 193): install is refused with the one fix, before it writes the unit, reloads or enables.
     (loginctl / "lingering").unlink()
     before = len(_calls(systemctl))
     code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
     assert code == cli.EXIT_REFUSED, said
     assert "sudo loginctl enable-linger kit" in said, said
-    assert not unit_path.exists(), said
+    assert not unit_path.exists() and not board_path.exists(), said
     later = [call["argv"] for call in _calls(systemctl)][before:]
     assert not any("daemon-reload" in argv or "enable" in argv for argv in later), later
     for argv in _calls(loginctl):
@@ -327,13 +421,14 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
 
     # A path whose line break comes only from resolving it is refused as a raw one is, and writes nothing.
     _refuses_a_line_break_resolve_brings(tmp, monkeypatch, capsys, unit_path, systemctl)
+    assert not board_path.exists(), board_path.read_text(encoding="utf-8")
 
     # Where no user systemd runs, install is refused with the other way, and writes nothing.
     (systemctl / "no-user-systemd").touch()
     code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
     assert code == cli.EXIT_REFUSED, said
     assert "rudnik run" in said and "multiplexer" in said.lower(), said
-    assert not unit_path.exists(), said
+    assert not unit_path.exists() and not board_path.exists(), said
 
 
 # A loginctl that never answers: it sleeps past doctor's proof clock.

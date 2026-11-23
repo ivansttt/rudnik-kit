@@ -160,7 +160,7 @@ def test_this_repository_passes_its_own_check(tmp_path: Path) -> None:
     ]
     assert stray == [], release.stdout + release.stderr
 
-    # The private kit's copies are not in the tree, and a kit that writes them again adds nothing.
+    # Copies a building kit writes are not in the tree, and writing them again adds nothing.
     tracked = subprocess.run(
         ["git", "ls-files", ".claude/skills", ".claude/kit-copies"],
         cwd=ROOT,
@@ -171,11 +171,3 @@ def test_this_repository_passes_its_own_check(tmp_path: Path) -> None:
     assert tracked == "", tracked
     ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert {".claude/skills/", ".claude/kit-copies"} <= set(ignored), ignored
-
-    # The budget walk allows the --words growth and the release tool's, and says why.
-    budget = (HERE / "test_module_budget.py").read_text(encoding="utf-8")
-    assert "# Spec 195's --words grows tools/ by +20 at most: 1747 + 20." in budget
-    grant = "# Spec 199's release tool grows tools/ by +100 at most: 1767 + 100."
-    bound = 'glob("tools/*.*")) <= 1867'
-    assert grant in budget and bound in budget, budget
-    assert budget.index(grant) < budget.index(bound)

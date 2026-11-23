@@ -108,9 +108,9 @@ def test_a_role_goes_to_the_best_usable_seat_of_another_family(
 
     ranks = _shipped_ranks()
     assert ranks == {
-        "build": ["claude", "codex", "kimi", "deepseek"],
-        "review": ["codex", "kimi", "deepseek", "claude"],
-        "plan": ["claude", "codex", "kimi", "deepseek"],
+        "build": ["claude", "codex", "gemini", "kimi", "deepseek"],
+        "review": ["codex", "gemini", "kimi", "deepseek", "local", "claude"],
+        "plan": ["claude", "codex", "gemini", "kimi", "deepseek"],
         "second": ["deepseek", "kimi", "codex", "claude"],
     }
     anthropic = ("anthropic",)

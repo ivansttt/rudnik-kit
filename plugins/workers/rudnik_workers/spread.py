@@ -11,7 +11,7 @@ from pathlib import Path
 
 from rudnik import cli, conf, feature, gate, project
 
-from . import NAME, parts
+from . import NAME, parts, reach
 
 POLL_SECONDS: float = 10
 UNTAKEN_SECONDS: float = 60  # a part no box has taken by then runs here
@@ -33,25 +33,54 @@ def taken_seconds() -> float:
 
 
 def run(name: str, spec: str, merge: str, base: str, check: Check) -> str:
-    """The gate's one line on merge: part 0 checked here, the other parts posted for idle boxes, or the whole check here."""
-    claim = feature.Feature(name, spec).status.get("claim")
+    """The gate's one line on merge: part 0 checked here, the other parts posted for idle boxes, or the check here; with
+    `reach = true` (spec 283) the units the branch's files reach stand for the whole suite in either."""
+    f = feature.Feature(name, spec)
+    reached = _reached(name, spec, f.repo, base, merge)
+    claim = f.status.get("claim")
     if not isinstance(claim, str) or not NAME.fullmatch(claim):
-        return check(())
+        return check(reached)
     try:
         parts.clear(name, claim)
-        repo = feature.Feature(name, spec).repo  # gate.py makes the merge here alone
-        split = _split(name, spec, repo, merge)
+        # gate.py makes the merge in f.repo alone
+        split = _split(name, spec, f.repo, merge, reached)
         if not split:
-            return check(())
-        _hold(name, claim, repo, merge)
+            return check(reached)
+        _hold(name, claim, f.repo, merge)
         return _spread(name, claim, merge, base, split, check)
     finally:
         parts.clear(name, claim)
         _ = project.git(name, "update-ref", "-d", HELD + claim)
 
 
-def _split(name: str, spec: str, repo: Path, merge: str) -> list[list[str]]:
-    """The merge's units dealt into parts, unit i to part i % parts; none when the suite must run whole."""
+def _reached(
+    name: str, spec: str, repo: Path, base: str, merge: str
+) -> tuple[str, ...]:
+    """The units the change from base to merge reaches when the project asks for it; () (the whole check) else."""
+    table = project.settings(name).get("workers")
+    if not conf.is_table(table) or table.get("reach") is not True:
+        return reach.WHOLE
+    glob = table.get("units")
+    if (
+        not isinstance(glob, str)
+        or not glob
+        or NEEDS.search(_spec_text(spec, repo, merge))
+    ):
+        return reach.WHOLE
+    changed = _git_in(repo, "diff", "--name-only", "-z", "--no-renames", base, merge)
+    every = _paths(repo, merge)
+    found = reach.units(str(repo), merge, glob, every, (changed or "").split("\0"))
+    return (
+        found
+        if changed and all(UNIT.fullmatch(unit) for unit in found)
+        else reach.WHOLE
+    )
+
+
+def _split(
+    name: str, spec: str, repo: Path, merge: str, reached: Sequence[str] = ()
+) -> list[list[str]]:
+    """The merge's units (or the reached ones) dealt into parts, unit i to part i % parts; none when they must run whole."""
     table = project.settings(name).get("workers")
     if not conf.is_table(table):
         return []
@@ -62,7 +91,9 @@ def _split(name: str, spec: str, repo: Path, merge: str) -> list[list[str]]:
         return []
     if NEEDS.search(_spec_text(spec, repo, merge)):
         return []
-    units = sorted(path for path in _paths(repo, merge) if fnmatch(path, glob))
+    units = list(reached) or sorted(
+        path for path in _paths(repo, merge) if fnmatch(path, glob)
+    )
     if len(units) < FEWEST_UNITS_A_PART * count or not all(
         UNIT.fullmatch(unit) for unit in units
     ):

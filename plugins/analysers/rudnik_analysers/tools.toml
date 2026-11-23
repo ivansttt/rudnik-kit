@@ -3,6 +3,7 @@
 # rudnik_analysers that reads the output; blocks: the rule codes whose new finding sends the branch back (`*`: every rule).
 # exits (default [0]): statuses whose output is read; any other exit, or a signal, is a crash and gives a note.
 # whole (default false): read each revision's matching files, retaining findings only on changed files.
+# each (default false): run the command once a file, for a tool that reads only the first path it is given.
 
 # --no-cache: the judge must not write the tree, and ruff writes .ruff_cache by default.
 [ruff]
@@ -60,3 +61,42 @@ files = ["*.java"]
 reader = "sarif"
 exits = [0]
 blocks = []
+
+# A secret is a flaw by definition (spec 279). `gitleaks dir` reads only the first path it is given, so it runs once a file.
+# The branch must not hide its own secret: --gitleaks-ignore-path /dev/null leaves its .gitleaksignore unread and
+# --ignore-gitleaks-allow its `gitleaks:allow` comments (a .gitleaks.toml is read only inside a folder it scans, never
+# beside a file). No --redact: the reader keeps only a hash of the secret; --exit-code 0 leaves exit 1 to an error alone.
+[gitleaks]
+command = ["gitleaks", "dir", "--report-format", "json", "--report-path", "-", "--gitleaks-ignore-path", "/dev/null", "--ignore-gitleaks-allow", "--exit-code", "0", "--no-banner", "{files}"]
+files = ["*"]
+reader = "gitleaks_json"
+each = true
+blocks = ["*"]
+
+# A known vulnerability of a package a changed lockfile names, at the root or in a folder (spec 279); one the base's
+# lockfile already had stays old. It asks api.osv.dev of the packages, so a box without the network notes it could not
+# run. Exit 1 is findings, 128 a lockfile holding no package. go.mod, not go.sum: osv-scanner reads no go.sum.
+[osv-scanner]
+command = ["osv-scanner", "scan", "--format", "json", "{files}"]
+files = [
+    "uv.lock", "*/uv.lock",
+    "poetry.lock", "*/poetry.lock",
+    "Pipfile.lock", "*/Pipfile.lock",
+    "pdm.lock", "*/pdm.lock",
+    "requirements*.txt", "*/requirements*.txt",
+    "package-lock.json", "*/package-lock.json",
+    "yarn.lock", "*/yarn.lock",
+    "pnpm-lock.yaml", "*/pnpm-lock.yaml",
+    "packages.lock.json", "*/packages.lock.json",
+    "gradle.lockfile", "*/gradle.lockfile",
+    "pom.xml", "*/pom.xml",
+    "Cargo.lock", "*/Cargo.lock",
+    "go.mod", "*/go.mod",
+    "Gemfile.lock", "*/Gemfile.lock",
+    "composer.lock", "*/composer.lock",
+    "pubspec.lock", "*/pubspec.lock",
+    "mix.lock", "*/mix.lock",
+]
+reader = "osv_json"
+exits = [0, 1, 128]
+blocks = ["*"]

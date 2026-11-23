@@ -18,8 +18,13 @@ QUIET = f"sleep {LONG} </dev/null >/dev/null 2>&1 &"
 IMAGE = "rudnik:test"
 # A rootless podman as the client the kit runs: it keeps the XDG_RUNTIME_DIR it was given, then runs the command after
 # the image where it was started; a detached run (a call's proxy, spec 211) is left as started, its ps lists nothing
-# and its rm ends nothing.
+# and its rm ends nothing; its inspect shows the proxy's address on its call's network (spec 241).
 PODMAN = """#!/bin/sh
+if [ "$1" = inspect ]; then
+    for proxy; do :; done
+    printf '[{{"NetworkSettings": {{"Networks": {{"rudnik-egress-%s": {{"IPAddress": "192.0.2.2"}}}}}}}}]\\n' "${{proxy%-egress}}"
+    exit 0
+fi
 if [ "$1" = run ] && [ "$2" != --detach ]; then
     printf '%s\\n' "${{XDG_RUNTIME_DIR-none}}" > {seen}
     while [ "$#" -gt 0 ] && [ "$1" != {image} ]; do shift; done

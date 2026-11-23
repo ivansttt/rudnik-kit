@@ -15,18 +15,30 @@ from types import FrameType
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from rudnik import vendors
 from rudnik.order import ORDER, Order
-from rudnik.seats import _pairs  # pyright: ignore[reportPrivateUsage]  # spec 123
+from rudnik.seats import (  # pyright: ignore[reportPrivateUsage]  # specs 123, 242
+    READY,
+    _login,
+    _login_file,
+    _pairs,
+)
 from rudnik.verbs.demo import FILES, PLAN
 
 SETUP_SECONDS = 1800
 REMOTE = "/srv/rudnik-rehearsal.git"
 # Spec 174: the shared remote's two specs by slug, each its file and what it asks; disjoint ## Files, no ## Depends on.
 PAIR_SPECS = {
-    "words-top": ("words.py", "words.py --top N prints a file's N commonest words"),
-    "words-lines": ("lines.py", "lines.py FILE prints how many lines FILE holds"),
+    "words-top": (
+        "words.py",
+        'words.py --top N FILE prints the N commonest words of FILE, one "word count" a line, commonest first, ties in alphabetical order, a word being what words.py `count` already splits on (`str.split`), case kept',
+    ),
+    "words-lines": (
+        "lines.py",
+        'lines.py FILE prints how many newline bytes (b"\\n") FILE holds, reading FILE as bytes; a FILE that cannot be read prints one line to stderr and exits 1',
+    ),
 }
-PAIR_SPEC = "# {what}\n\n## Size: ~30 lines\n\n## What\n{what}.\n\n## Acceptance\n- [ ] tests/test_{code} proves it\n\n## Files\n- {code}\n- tests/test_{code}\n"
+PAIR_SPEC = "# {what}\n\n## Size: ~30 lines\n\n## What\n{what}.\n\n## Acceptance\n- [ ] tests/test_{code} proves it\n\n## Files\n- {code}\n- tests/test_{code}\n\n## Out of scope\n- anything ## What does not ask: no other option, no encoding or byte-order-mark handling, no file outside ## Files\n"
 
 
 # Spec 86: a container has no systemd to delegate cgroups to the rootless podman the README installs
@@ -208,10 +220,10 @@ def _stage(work: Path, readme: str) -> Staged:
     commit = _git(
         "commit-tree", tree, "-m", "the checkout's current tree, staged for a rehearsal"
     )
-    remote = work / "remote.git"
+    remote = work / "rudnik-rehearsal.git"  # the names the guest gets them under
     _ = _git("init", "-q", "--bare", "--template=", "--initial-branch=main", remote)
     _ = _git("push", "-q", "--no-verify", remote, f"{commit}:refs/heads/main")
-    gitconfig = work / "gitconfig"
+    gitconfig = work / "rudnik-rehearsal.gitconfig"
     _ = gitconfig.write_text(
         f'[url "file://{REMOTE}"]\n\tinsteadOf = {url}\n[safe]\n\tdirectory = {REMOTE}\n',
         encoding="utf-8",
@@ -293,13 +305,6 @@ def _staged_text(home: Path | None, rel: str) -> str:
     return (home / rel).read_text(encoding="utf-8", errors="replace")
 
 
-def _codex_counts(text: str) -> bool:
-    try:
-        return any(v.strip() for v in _leaves(json.loads(text)))
-    except json.JSONDecodeError:
-        return False
-
-
 def _logins(staged: Staged, readme: str) -> None:
     """Spec 123: the session's own login and a second family, else a setup error before any VM; no value is named."""
     held = {name for name in staged.env if os.environ.get(name, "").strip()}
@@ -312,10 +317,14 @@ def _logins(staged: Staged, readme: str) -> None:
     documented = set(ENV_NAME.findall(readme)) - {LOGIN}
     if held - {LOGIN} or keyed & documented:
         return
-    if not _codex_counts(_staged_text(staged.home, ".codex/auth.json")):
-        raise Setup(
-            "no second model family for the demo's review: `codex login` (~/.codex/auth.json) or a documented key such as DEEPSEEK_API_KEY"
-        )
+    holds = _login(vendors.load()["codex"].get("login"), []).holds
+    auth = None if staged.home is None else staged.home / ".codex/auth.json"
+    if _login_file(auth, holds) == READY:
+        return
+    missing = "no second model family for the demo's review: `codex login` (~/.codex/auth.json) or a documented key such as DEEPSEEK_API_KEY"
+    if auth is not None and auth.is_file():
+        missing += f"; the staged ~/.codex/auth.json is a login the kit does not use (it needs {' and '.join(holds)})"
+    raise Setup(missing)
 
 
 def _leaves(value: object) -> list[str]:

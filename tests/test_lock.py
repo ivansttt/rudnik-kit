@@ -48,6 +48,10 @@ REFUSED_STAR = (
     f"{TWO_TEST}: a star import may rebind a test's name; import each name by itself"
 )
 REFUSED_GLOBAL = f"{TWO_TEST}::test_two_answers_two: the name is bound more than once"
+PROBE_PATH = "tests/test_rudnik_lock_probe.py"
+STEPS_ASIDE = (
+    "the lock steps aside: the check runs no test file that RUDNIK_ONLY names alone"
+)
 
 # The project's check: it notes what it was asked to run, refuses tests/real as the core's check does (exit 1, nothing
 # run), and runs exactly the units RUDNIK_ONLY names.
@@ -57,6 +61,16 @@ for unit in ${{RUDNIK_ONLY-}}; do
 done
 exec {python} -m pytest -q -p no:cacheprovider ${{RUDNIK_ONLY:-tests}}
 """
+# A check of `rudnik demo`'s shape: it notes what it was asked to run as CHECK does, then runs the whole suite with
+# unittest whatever RUDNIK_ONLY names.
+UNITTEST_CHECK = """printf '%s\\n' "${{RUDNIK_ONLY-the whole suite}}" >> {seen}
+exec {python} -m unittest discover -s tests -q
+"""
+# One unittest case that passes; its method is spelled apart so this file defines no test but its own walks.
+UNITTEST_FILE = (
+    "import unittest\n\n\nclass OneRuns(unittest.TestCase):\n"
+    f"    {'def'} test_it_runs(self):\n        self.assertTrue(True)\n"
+)
 
 
 def _tests_file(module: str, *functions: tuple[str, str]) -> str:
@@ -302,7 +316,12 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
     )
     assert _git(remote, "log", "-1", trailer.format("Locked"), lock) == ONE_TEST
     # The probe ran the check on that path alone, and the proof on the file's one test alone.
-    assert seen.read_text(encoding="utf-8").splitlines() == [ONE_TEST, ONE_NODE]
+    # Spec 266: first, once for the check, a failing probe beside the test path, named alone, was red.
+    assert seen.read_text(encoding="utf-8").splitlines() == [
+        PROBE_PATH,
+        ONE_TEST,
+        ONE_NODE,
+    ]
     no_claims()
     lines = listing()
     assert f"{name} {LOCKED} locked" in lines, lines
@@ -438,3 +457,139 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
     err = tick()
     assert len(asked()) == 11, err
     assert f"{name} {REFUSED} refused 1: {missed}" in listing(), err
+
+
+def test_a_check_that_runs_no_named_file_alone_sets_the_lock_aside_and_the_spec_builds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 266: a check that runs the whole suite whatever RUDNIK_ONLY names runs a failing probe named alone green, so
+    the lock steps aside for the project: no writer is asked, nothing is refused or claimed, and the spec builds from
+    main; the answer is kept for the check, which is not proved again."""
+    tmp = tmp_path.resolve()
+    seen = tmp / "only-seen"
+    seen.touch()
+    files = {
+        "justfile": JUSTFILE,
+        ".rudnik.toml": 'check = "sh check.sh"\n',
+        "check.sh": UNITTEST_CHECK.format(
+            seen=shlex.quote(str(seen)), python=shlex.quote(sys.executable)
+        ),
+        "one.py": "def answer():\n    return 41\n",
+        ONE_TEST: UNITTEST_FILE,
+        f"specs/{LOCKED}.md": _spec(
+            "One answers forty-two", "one.answer() answers 42.", ["one.py", ONE_TEST]
+        ),
+        order.ORDER: f"next 2\n{LOCKED} ready\n",
+    }
+    box = _Box(tmp, files, capsys, monkeypatch)
+    monkeypatch.setattr(call, "before", [])
+    name, remote = box.name, box.remote
+    asked = _writer(tmp, "exit 1")
+    (tmp / "site").mkdir()
+    _ = kit.plugin("lock", tmp / "site", monkeypatch)
+    hold = _lock_entry(cli.PLUGIN_HOLDS).hold
+    start = _lock_entry(cli.PLUGIN_STARTS).start
+    for group in (cli.PLUGIN_TICKS, cli.PLUGIN_VERBS):
+        _ = _lock_entry(group)
+
+    def tick() -> str:
+        code = cli.main(["run", "--once"])
+        said = capsys.readouterr()
+        assert code == 0, said.err
+        return said.err
+
+    # Not yet proved: the spec is held for its lock as any spec with a test path.
+    assert hold(name, LOCKED) == NOT_LOCKED
+
+    # One tick proves the check once, with a failing probe beside the test path named alone: green, so the lock steps
+    # aside before any writer is asked, and leaves no lock and no claim on the remote.
+    err = tick()
+    assert f"{STEPS_ASIDE}; {LOCKED} builds unlocked" in err, err
+    assert seen.read_text(encoding="utf-8").splitlines() == [PROBE_PATH], err
+    assert asked() == [], err
+    assert hold(name, LOCKED) is None
+    assert start(name, LOCKED) is None
+    assert _ref(remote, f"refs/rudnik/lock/{LOCKED}") is None
+    assert _git(remote, "for-each-ref", "refs/rudnik/locking/") == ""
+    code = cli.main(["lock"])
+    said = capsys.readouterr()
+    assert code == 0, said.err
+    assert said.out.splitlines() == [f"{name}: {STEPS_ASIDE}"], said
+
+    # The next tick takes the spec from main as without the plug-in; the answer is kept, so the check is not run again.
+    err = tick()
+    taken = box.line(LOCKED)
+    assert taken is not None and taken[:2] == [BOX, "building"], (taken, err)
+    assert seen.read_text(encoding="utf-8").splitlines() == [PROBE_PATH], err
+
+
+def test_a_changed_check_is_proved_again_while_a_lock_stands_and_an_aside_drops_the_lock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 266, the review: a spec locked under a check that runs a named file alone; then main's check becomes one
+    that runs the whole suite. The spec is held until the changed check is proved, the next tick proves it though the
+    spec's lock stands, and the lock steps aside: the spec no longer starts from its lock."""
+    tmp = tmp_path.resolve()
+    seen = tmp / "only-seen"
+    seen.touch()
+    quoted = {"seen": shlex.quote(str(seen)), "python": shlex.quote(sys.executable)}
+    files = {
+        "justfile": JUSTFILE,
+        ".rudnik.toml": 'check = "sh check.sh"\n',
+        "check.sh": CHECK.format(**quoted),
+        "unittest.sh": UNITTEST_CHECK.format(**quoted),
+        "pytest.ini": "[pytest]\npythonpath = .\n",
+        "one.py": "def answer():\n    return 41\n",
+        "tests/test_other.py": UNITTEST_FILE,
+        f"specs/{LOCKED}.md": _spec(
+            "One answers forty-two", "one.answer() answers 42.", ["one.py", ONE_TEST]
+        ),
+        order.ORDER: f"next 2\n{LOCKED} ready\n",
+    }
+    box = _Box(tmp, files, capsys, monkeypatch)
+    monkeypatch.setattr(call, "before", [])
+    name, remote = box.name, box.remote
+    _ = _writer(tmp, _write(ONE_TEST, ONE_TEST_TEXT))
+    (tmp / "site").mkdir()
+    _ = kit.plugin("lock", tmp / "site", monkeypatch)
+    hold = _lock_entry(cli.PLUGIN_HOLDS).hold
+    start = _lock_entry(cli.PLUGIN_STARTS).start
+    for group in (cli.PLUGIN_TICKS, cli.PLUGIN_VERBS):
+        _ = _lock_entry(group)
+
+    def tick() -> str:
+        code = cli.main(["run", "--once"])
+        said = capsys.readouterr()
+        assert code == 0, said.err
+        return said.err
+
+    # Locked under the check that runs a named file alone: its failing probe was red.
+    err = tick()
+    assert _ref(remote, f"refs/rudnik/lock/{LOCKED}") is not None, err
+    assert seen.read_text(encoding="utf-8").splitlines() == [
+        PROBE_PATH,
+        ONE_TEST,
+        ONE_NODE,
+    ], err
+    assert start(name, LOCKED) == f"refs/rudnik/lock/{LOCKED}"
+
+    # Main's check becomes the whole-suite one: the answer kept was for the old check, so the take waits for a proof.
+    work = kit.clone(remote, tmp / "change-check", kit.home(tmp))
+    _ = (work / ".rudnik.toml").write_text(
+        'check = "sh unittest.sh"\n', encoding="utf-8"
+    )
+    owner = ["-c", "user.name=Owner", "-c", "user.email=owner@example.invalid"]
+    _ = _git(work / ".git", *owner, "--work-tree", str(work), "commit", "-qam", "whole")
+    _ = _git(work / ".git", "push", "-q", "origin", "HEAD:main")
+
+    # The next tick proves the changed check though the lock stands: green, so the lock steps aside and drops the lock.
+    err = tick()
+    assert f"{STEPS_ASIDE}; {LOCKED} builds unlocked" in err, err
+    assert seen.read_text(encoding="utf-8").splitlines()[3:] == [PROBE_PATH], err
+    assert box.line(LOCKED) == ["ready"], err
+    assert hold(name, LOCKED) is None
+    assert start(name, LOCKED) is None
+    code = cli.main(["lock"])
+    said = capsys.readouterr()
+    assert code == 0, said.err
+    assert said.out.splitlines() == [f"{name}: {STEPS_ASIDE}"], said

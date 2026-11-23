@@ -20,6 +20,6 @@ target/
 # uv sync leaves a lock; the tree does not carry it.
 uv.lock
 
-# The private kit's copies; a kit that writes them again adds nothing to the tree.
+# Copies a building kit writes into a checkout; the tree never carries them.
 .claude/skills/
 .claude/kit-copies

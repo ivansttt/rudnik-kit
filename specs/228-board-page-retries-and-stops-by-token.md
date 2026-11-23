@@ -1,0 +1,27 @@
+# The board page retries and stops a feature, by a POST that carries the box's board token
+
+## What
+Split from 223-the-board-page-retries-and-stops-a-feature, stopped the project session decides: 3 builds without a landing -- split the spec or change it. Its work so far is the tag archive/223-the-board-page-retries-and-stops-a-feature on GitHub: reuse what holds.
+
+Spec 223 again, with the three gaps its reviewer found settled. The page can only look today: a feature that needs you shows red, and the owner must open a shell to run `rudnik retry` or `rudnik stop`. The page acts too, by the same functions, and stays safe. In plugins/board/rudnik_board/__init__.py and plugins/board/rudnik_board/page.html:
+- The token. `_card_id(path)` becomes `_made_once(path: Path, size: int) -> str`: the same body with `secrets.token_hex(size)`. Its two callers (`tick`, `card_name`) call `_made_once(<same path>, 4)`. The board's token is `_made_once(conf.state_dir() / "board" / TOKEN_FILE, 16)` with `TOKEN_FILE = "token"`: 32 hex, made once per state folder.
+- The page carries it. page.html's head holds `<meta name="rudnik-token" content="RUDNIK_TOKEN">`. `_Board.__init__` replaces the bytes `RUDNIK_TOKEN` in the page with the token. The page's script reads it from the meta tag.
+- The host. Every request, GET and POST, is answered 403 when its `Host` header is missing or its host part (the text before any `:port`) is not `127.0.0.1` or `localhost`.
+- The POST. `Page` gets `do_POST`. `POST /retry` and `POST /stop` are the only actions; any other path stays 405. A missing or wrong `X-Rudnik-Token` (compared with `secrets.compare_digest`) is 403 and does nothing. The `Content-Length` must be a decimal integer from 0 to 4096: a missing, non-integer or negative one (`-1` included), or one over 4096, is 400 and no body is read; otherwise exactly that many bytes are read, never `rfile.read()` without a size or with a negative one. `Page` sets the handler's `timeout = 5` (seconds), so a client that sends fewer bytes than its length cannot hold the board's one-request-at-a-time server. A body that is not a JSON object whose `spec` is a non-empty str without NUL is 400. The board does not split or pattern-match the name: `<spec>` and `<project>/<spec>` are passed whole to `rudnik.verbs.retry.main([spec])` or `rudnik.verbs.stop.main([spec])`, whose own `named()` resolves or refuses them, so a project name with spaces works just as it does for the verb. A `cli.Refused` is answered 409 with its text. A return is answered 200 with `retried <spec>` or `stopped <spec>`, then `board.read_at = -math.inf`.
+- The action, decided in Python. Each spec row in board.json gets `act`, from one helper, in this order: state `working` or `waiting` gives `stop`, whatever its `stopped` says (a stale `by-hand` from an older card must not shadow it); otherwise state `needs you`, or `stopped == "by-hand"`, gives `retry`; otherwise the row has no `act`.
+- The buttons. In page.html, `specRow` takes the project's name too and draws one button, labelled by `row.act`, when the row has one. A click POSTs `{"spec": "<project>/<spec>"}` to `/<act>` with the token header, then calls `refresh()`. An answer that is not 200 is shown with `alert(<its text>)`.
+- The module docstring's "has no login" sentence now says: it listens on 127.0.0.1 only, and its two actions need the box's token, which only the page served from the box carries.
+Out of scope: keeping the board running past logout (spec 224), any action but retry and stop, any login beyond the token, any address but 127.0.0.1. If the gate is red only on a suite outside ## Files that fails the same way on main (tests/test_rehearse.py, which spec 227 is changing), do not touch that suite.
+
+## Acceptance
+- [x] In `test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats` (tests/test_board.py), inside the `with a.use():` block that serves the page and after its `POST /` 405 check, the walk is extended. `_ask` gains a `body: bytes = b""` parameter it sends. The walk reads a's token from `a.state() / "board" / "token"`, asserts it is 32 hex, and asserts the page from its `GET /` holds it.
+- [x] Same walk: a `GET /board.json` shows SPEC's row with `act` `retry`. `POST /retry` with the JSON body `{"spec": "<a.name>/<SPEC>"}` and no token is 403. With the token but the header `Host: board.example:<port>` it is 403. With the token and the body `{"spec": ""}` it is 400. After all three, the remote's order line for SPEC still reads `[loop.BOX, "stopped", CLAIM]` in its first three words.
+- [x] Same walk: the same POST with the token is 200. The remote's order line for SPEC then reads `[loop.BOX, "building", CLAIM]` in its first three words, and a's `feature.Feature(a.name, SPEC).status` has no `stopped` and step `building`. A `GET /board.json` right after shows SPEC's row with state `working`, not `needs you`, and `act` `stop`.
+- [x] Same walk: a second `POST /retry` for SPEC is 409 and its body holds `is not stopped`. Then `POST /stop` with the token for SPEC is 200, and the remote's order line for SPEC reads `[loop.BOX, "stopped", CLAIM]` in its first three words again.
+- [x] The walk's bounded-growth assert on `__init__.py` plus `page.html` becomes `<= 319 + 69 + 12 + 55`, its comment naming this spec's +55 (the board's retry and stop), and holds.
+- [x] tests/test_board.py passes.
+
+## Files
+- plugins/board/rudnik_board/__init__.py
+- plugins/board/rudnik_board/page.html
+- tests/test_board.py

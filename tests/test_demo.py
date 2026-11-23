@@ -21,7 +21,9 @@ import kit
 from rudnik import cli, conf, feature, project, sandbox
 
 CHECK = "python3 -m unittest discover -s tests -q"
-SEVEN = [
+NINE = [
+    ".claude/skills/rudnik-plan/SKILL.md",
+    ".claude/skills/rudnik-spec/SKILL.md",
     ".rudnik.toml",
     "AGENTS.md",
     "PLAN.md",
@@ -143,9 +145,9 @@ def test_demo_makes_a_project_whose_check_is_green_and_whose_plan_has_one_line(
     assert settings["check"] == CHECK, settings
     assert "setup" not in settings, settings
 
-    # The bare remote's main holds the seven files; the plan has one open line; no file names pytest.
+    # The bare remote's main holds the nine files; the plan has one open line; no file names pytest.
     files = _main_files(env, bare)
-    assert sorted(files) == SEVEN, sorted(files)
+    assert sorted(files) == NINE, sorted(files)
     open_lines = [
         line
         for line in files["PLAN.md"].splitlines()
@@ -233,13 +235,13 @@ def test_demo_needs_no_git_identity_and_its_clone_checks_out_main(
     ).splitlines()
     assert people and set(people) == {f"{IDENTITY}|{IDENTITY}"}, people
 
-    # The clone it tells the user to make checks out main with the seven files.
+    # The clone it tells the user to make checks out main with the nine files.
     remote = {f"{folder}/rudnik-demo.git", f"{folder.resolve()}/rudnik-demo.git"}
     assert "git clone" in said and any(r in said for r in remote), said
     copy = tmp_path / "c"
     _ = _git(env, "clone", "-q", str(bare), str(copy))
     assert _git(env, "-C", str(copy), "symbolic-ref", "--short", "HEAD") == "main"
-    for name in SEVEN:
+    for name in NINE:
         assert (copy / name).is_file(), (name, sorted(_files(copy)))
 
     assert global_config.read_bytes() == config_bytes

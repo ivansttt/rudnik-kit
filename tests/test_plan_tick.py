@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -96,6 +97,17 @@ exec {python} -c 'import sys; from rudnik import cli; sys.exit(cli.main(sys.argv
 # What the test starts as `<tmp>/rudnik plan <project>`: a start that died before its pid, still running.
 SLEEPER = "#!/bin/sh\nsleep {sleep}\n"
 BROKEN_PS = "#!/bin/sh\necho 'ps: broken on purpose' >&2\nexit 1\n"
+# The fake `ps` on the kit's PATH. Armed, only the `ps` the plan tick runs while it holds the cut record's lock frees
+# the held plan call, waits until the cut's pid is gone or a zombie, then lists; unarmed, or under no lock, the real one.
+PS = """#!/bin/sh
+if [ -e {control}/release-on-ps ] && ! flock -n {record}.lock true; then
+    rm -f {control}/release-on-ps {control}/hold-plan
+    pid=$(sed -n 's/.*"pid": *\\([0-9]*\\).*/\\1/p' {record})
+    n=0
+    while [ -n "$pid" ] && [ $n -lt 600 ] && {ps} -o stat= -p "$pid" | grep -qv Z; do sleep 0.1; n=$((n + 1)); done
+fi
+exec {ps} "$@"
+"""
 
 
 def _spec_text(slug: str, files: list[str]) -> str:
@@ -132,6 +144,14 @@ def _fakes(box: _Box, cut_sleeps: bool) -> Path:
     }
     _script(box.claude, CLAUDE.format(sleep=SLEEP_SECONDS, **quoted))
     _script(box.codex, CODEX.format(clean=shlex.quote(CLEAN), **quoted))
+    _script(
+        box.tmp / "bin" / "ps",
+        PS.format(
+            record=shlex.quote(str(_record(box))),
+            ps=shlex.quote(shutil.which("ps") or "ps"),
+            **quoted,
+        ),
+    )
     _script(
         box.tmp / "bin" / "rudnik",
         RUDNIK.format(
@@ -246,7 +266,10 @@ def test_one_line_in_the_plan_is_cut_built_landed_and_ticked_by_the_loop_alone(
         tick()
         tick()
         assert _cuts(starts, box.name) == 1, starts.read_text()
-        (box.control / "hold-plan").unlink()
+        # The cut answers and ends between the tick's read of PLAN.md and its `ps`: still one cut.
+        (box.control / "release-on-ps").touch()
+        tick()
+        assert _cuts(starts, box.name) == 1, starts.read_text()
 
         ticked = f"- [x] {LINE.removeprefix('- [ ] ')} <!-- spec {CUT} -->"
         deadline = time.monotonic() + WALK_SECONDS

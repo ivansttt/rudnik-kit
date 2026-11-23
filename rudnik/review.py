@@ -1,15 +1,18 @@
 """A reviewer of another family names defects only (spec 023): a built branch is read once by a model that did
 not write it, and only a defect sends it back. An answer fits whole or it is no review: it is never `clean`."""
 
+import json
 import subprocess
 import tempfile
+from functools import partial
 from pathlib import Path
 
-from rudnik import cli, conf, creds, project, role
+from rudnik import cli, conf, creds, project, role, route
 from rudnik.feature import Feature
 
 # The planner's JSON narrowers, shared rather than copied: a value from a model answer is narrowed item by item.
 from rudnik.plan import _fields, _list, _texts  # pyright: ignore[reportPrivateUsage]
+from rudnik.stops import rule
 
 BLOCKS = ("BUG", "SECURITY", "DATA-LOSS", "BLOAT")
 SEVERITIES = (*BLOCKS, "NOTE")
@@ -25,9 +28,21 @@ CONTRACT = """Review the diff below against the spec above it. Report only defec
 - BLOAT: a new dependency, a copy of what the repository already has, or dead code.
 Each finding names the input that goes wrong. Never report style, naming or a missing test. A `**you:**` box is
 the owner's to judge and no finding. What does not block is a NOTE.
-Answer one JSON object and nothing else:
+"""
+ANSWER = """Answer one JSON object and nothing else:
 {"findings": [{"severity": "BUG|SECURITY|DATA-LOSS|BLOAT|NOTE", "file": "<path>", "line": <number or null>,
 "claim": "<the defect>", "scenario": "<the input that goes wrong>"}]}"""
+CONTRACT += ANSWER  # pyright: ignore[reportConstantRedefinition]  # the prompt stays byte for byte (spec 264)
+CONFIRM = """A reviewer of another family reported the findings below. Check each against the diff: answer with each one
+that holds, as it is or corrected, and leave out each that does not. Report nothing new."""
+JUDGE = """The project's check stayed red on this branch when its red units ran again, and main does not fail them. Read
+the output below and the repository. Answer {"verdict": "feature", "why": "<one line>"} when the branch broke them, or
+{"verdict": "kit", "why": "<one line>"} when what runs the check broke them (the sandbox, the runner, a missing tool)."""
+READ = """Read the spec below against this repository before anyone builds it. Report as a BUG each hole its builder
+would fall into: a path, name or command the spec says exists that the repository lacks; two statements that
+contradict; an acceptance box no test or command can check; a case the code must decide that the spec leaves open.
+Style and wording are no findings; what does not block is a NOTE."""
+READ_RULING = "A reader of another family found holes in the spec before the build; settle each within the spec, or write BLOCKED when only the user can: "
 
 Finding = dict[str, object]
 Record = dict[str, object]
@@ -231,16 +246,21 @@ def run(f: Feature) -> tuple[str, Record | None]:
         line, count, notes = _judge(f, clone, base, head)
         # A plug-in judge that refused the branch, or could not judge it, spends no model on it.
         got: role.Result | None = None
+        prompt = _prompt(f, clone, head, base, status, notes)
+        ask = partial(
+            role.ask,
+            "review",
+            cwd=clone,
+            check=check,
+            box=creds.box(clone, "read", f.homes, "review"),
+            record=lambda attempt: f.log("call", **attempt),
+        )
         if not line:
-            got = role.ask(
-                "review",
-                _prompt(f, clone, head, base, status, notes),
-                cwd=clone,
-                authors=authors,
-                check=check,
-                box=creds.box(clone, "read", f.homes, "review"),
-                record=lambda attempt: f.log("call", **attempt),
-            )
+            got = ask(prompt, authors=authors)
+        if got and _judged(got, head)[2] and opted("confirm"):
+            said = f"{prompt}\n\n{CONFIRM}\n{json.dumps(got.answer)}"
+            again = ask(said, authors=(*authors, got.family))
+            got = again if again.state == "ok" else got
     line, record, count = _judged(got, head) if got else (line, None, count)
     conf.write_atomic(f.work / REVIEW_FILE, f"{line}\n")
     f.log(
@@ -255,3 +275,63 @@ def run(f: Feature) -> tuple[str, Record | None]:
         family=(got and got.family) or None,
     )
     return line, record
+
+
+def read(f: Feature) -> None:
+    """Once a feature, unless config.toml's [review] spec is false: a family other than the builder's reads the spec before
+    the first build, and its holes become the builder's ruling (spec 264). An outage or a bad answer reads no hole."""
+    if "read" in f.status or not opted("spec", True):
+        return
+    builders = route.choices("build", role.seats_here(), route.load_ranks())
+    text = project.show(f.project, f"specs/{f.spec}.md") or ""
+    got = role.ask(
+        "review",
+        f"{READ}\n{ANSWER}\n\nThe spec:\n{text}",
+        cwd=f.tree,
+        authors=tuple(choice.family for choice in builders[:1]),
+        check=check,
+        box=creds.box(f.tree, "read", f.homes, "review"),
+        record=lambda attempt: f.log("call", **attempt),
+    )
+    holes = _findings(got.answer)[0] if got.state == "ok" and got.answer else []
+    with f.hold() as status:
+        status["read"] = got.family or got.state
+        rule(status, READ_RULING + "; ".join(holes) if holes else "")
+
+
+def opted(key: str, unset: bool = False) -> bool:
+    """Whether config.toml's [review] table sets key to true (or leaves it out, and unset is true)."""
+    table = conf.load().get("review")
+    return (table.get(key, unset) if conf.is_table(table) else unset) is True
+
+
+def heard(f: Feature, red: str, units: list[str]) -> str:
+    """A red the reruns left standing (spec 201) read by a family that did not write it, when [review] red is true (spec
+    274): `kit <why>` on its kit verdict, else the red with its why under it; the red as it is when no judge answers."""
+    if not opted("red"):
+        return red
+    text = project.show(f.project, f"specs/{f.spec}.md") or ""
+    got = role.ask(
+        "review",
+        f"{JUDGE}\n\nThe red units: {' '.join(units)}\n\n{red}\n\nThe spec:\n{text}",
+        cwd=f.tree,
+        authors=tuple(str(author) for author in _list(f.status.get("authors")) or []),
+        check=_verdict,
+        box=creds.box(f.tree, "read", f.homes, "review"),
+        record=lambda attempt: f.log("call", **attempt),
+    )
+    said = (got.answer or {}) if got.state == "ok" else {}
+    why = _one_line(said.get("why", ""))
+    if said.get("verdict") == "kit" and why:
+        return f"kit a judge of another family read the red as the kit's: {why}"
+    return f"{red}\nA judge of another family: {why}" if why else red
+
+
+def _verdict(answer: object) -> list[str]:
+    fields = _fields(answer) or {}
+    if set(fields) == {"verdict", "why"} and fields["verdict"] in ("feature", "kit"):
+        why = fields["why"]
+        return [] if isinstance(why, str) and _one_line(why) else ["why is empty"]
+    return [
+        'answer {"verdict": "feature" or "kit", "why": "<one line>"} and nothing else'
+    ]

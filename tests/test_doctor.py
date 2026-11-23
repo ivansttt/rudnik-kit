@@ -68,6 +68,10 @@ PREPARING = "image: preparing it for your user, once (minutes on some podman ver
 BOX_CHECKS = ("python", "git", "found", "image", "sandbox", "disk", "families", "push")
 # The rootless box's checks (spec 193), in this order right after found and before image.
 ROOTLESS_CHECKS = ("found", "linger", "subids", "cgroup", "image")
+# The kernel check (spec 226), right after hosts and before found.
+KERNEL_CHECKS = ("hosts", "kernel", "found")
+OLD_KERNEL = "0.0.0-old"
+REBOOT = "reboot, then rudnik doctor"
 USER = "kit-user"
 SUBIDS = f"{USER}:100000:65536\n"
 # Another user's range, the one line of both files: the pasted range starts where it ends.
@@ -86,15 +90,25 @@ CGROUP_FIX = (
 )
 RELOGIN = "log out and back in"
 NOT_ROOTLESS = "not a rootless podman box"
-ANALYSERS = ("ruff", "shellcheck", "basedpyright", "pmd", "semgrep")
+# Spec 279: gitleaks and osv-scanner are analysers too, from pacman.
+ANALYSERS = (
+    "ruff",
+    "shellcheck",
+    "basedpyright",
+    "pmd",
+    "semgrep",
+    "gitleaks",
+    "osv-scanner",
+)
 
 # The fake runtime. Every call is kept in calls.jsonl. `info` and `--version` answer; `build -t <tag>` keeps the tag
 # in images.json with an ID of the build's count (kept in builds, so a tag built again has a new ID);
 # `image inspect <tag>` prints that ID for a tag it built and is 0, 125 else; `ps` lists no containers (`[]` for json); `rm` ends
-# nothing. `run` checks its image, then runs the command after it here, in the folder mounted at /work, with the
-# folder mounted at /home/rudnik as HOME and stdin passed on; while run-fails exists it says that file's words
-# and exits 125 instead, as a runtime that cannot start a container does; while run-does exists (json: says,
-# sleeps, exits) it prints says, sleeps that many seconds and exits with exits, as a container that hangs or dies;
+# nothing; `inspect --format json <proxy>` shows the proxy's address on its call's network. `run` checks its image,
+# then runs the command after it here, in the folder mounted at /work, with the folder mounted at /home/rudnik as HOME
+# and stdin passed on; while run-fails exists it says that file's words and exits 125 instead, as a runtime that
+# cannot start a container does; while run-does exists (json: says, sleeps, exits) it prints says, sleeps that many
+# seconds and exits with exits, as a container that hangs or dies;
 # while run-first-sleeps exists it sleeps that many seconds, then removes it and runs on, as a podman's first
 # container of an image copies it for the user (one killed in the sleep leaves the copy, and the file, undone).
 FAKE_PODMAN = r"""#!{python}
@@ -134,6 +148,11 @@ if sub == "ps":
     if "json" in argv:
         print("[]")
     sys.exit(0)
+if sub == "inspect" and "json" in argv:  # a call's proxy holds an address on its call's network (spec 241)
+    proxy = argv[-1]
+    network = "rudnik-egress-" + proxy.removesuffix("-egress")
+    print(json.dumps([{{"Name": proxy, "NetworkSettings": {{"Networks": {{network: {{"IPAddress": "192.0.2.2"}}}}}}}}]))
+    sys.exit(0)
 if sub != "run" or "--detach" in argv:  # a call's proxy (spec 211) is left as started
     sys.exit(0)
 if FAILS.exists():
@@ -147,7 +166,7 @@ if DOES.exists():
     print(does["says"], file=sys.stderr, flush=True)
     time.sleep(does["sleeps"])
     sys.exit(does["exits"])
-VALUED = ("--name", "--cap-drop", "--security-opt", "--pids-limit", "--memory", "--cpus", "--user", "--label",
+VALUED = ("--add-host", "--name", "--cap-drop", "--security-opt", "--pids-limit", "--memory", "--cpus", "--user", "--label",
           "--mount", "--workdir", "--network", "--env", "-e", "-w", "-v", "--volume")
 mounts, sets, i = {{}}, {{}}, 1
 while i < len(argv) and argv[i].startswith("-"):
@@ -194,7 +213,8 @@ def _box(tmp: Path, monkeypatch: pytest.MonkeyPatch, keys: str) -> Path:
 
     The box is a rootless one (spec 193): the user USER lingers (tmp/rootless/linger says
     yes to the fake loginctl), doctor's SUBUID and SUBGID are tmp/rootless/subuid and subgid, each with a full range
-    for USER, and its CGROUP is tmp/rootless/cgroup, whose user service delegates memory.
+    for USER, and its CGROUP is tmp/rootless/cgroup, whose user service delegates memory. Its kernel has its
+    modules (spec 226): doctor's MODULES is tmp/modules, holding one folder named for the running release.
     """
     env = walk.enter_home(tmp, monkeypatch)
     tools = tmp / "tools"
@@ -241,6 +261,13 @@ def _rootless(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_doctor_verb, "SUBUID", rootless / "subuid", raising=False)
     monkeypatch.setattr(_doctor_verb, "SUBGID", rootless / "subgid", raising=False)
     monkeypatch.setattr(_doctor_verb, "CGROUP", rootless / "cgroup", raising=False)
+    modules = tmp / "modules"
+    (modules / os.uname().release).mkdir(parents=True)
+    monkeypatch.setattr(_doctor_verb, "MODULES", modules, raising=False)
+    # systemd runs the box (spec 284): a WSL host without it would fail linger on its switch, not loginctl's word.
+    systemd = tmp / "run-systemd-system"
+    systemd.mkdir()
+    monkeypatch.setattr(_doctor_verb, "SYSTEMD", systemd, raising=False)
 
 
 def _controllers(tmp: Path) -> Path:
@@ -432,7 +459,7 @@ def test_doctor_passes_a_box_that_can_build_and_names_the_first_miss_of_one_that
     checks = _checks(lines)
     assert code == 0, said
     assert lines and lines[-1] == "PASS", said
-    for name in (*BOX_CHECKS, "seat-claude", "seat-codex"):
+    for name in (*BOX_CHECKS, "kernel", "seat-claude", "seat-codex"):
         assert name in checks, f"no {name} line: {said}"
     assert all(word == "ok" for word, _ in checks.values()), said
     assert not any(line.startswith("MISS") for line in lines), said
@@ -467,6 +494,12 @@ def test_doctor_passes_a_box_that_can_build_and_names_the_first_miss_of_one_that
     assert [code for code in codes if code in ROOTLESS_CHECKS] == list(
         ROOTLESS_CHECKS
     ), said
+    # The kernel check (spec 226) comes right after hosts and before found, and report names it by its code.
+    assert [code for code in codes if code in KERNEL_CHECKS] == list(KERNEL_CHECKS), (
+        said
+    )
+    at = report.CHECKS.index("hosts")
+    assert report.CHECKS[at + 1 : at + 2] == ("kernel",), report.CHECKS
 
     # Each of its misses alone, then put back: doctor exits 1, and its FAIL line is that check's paste-able fix.
     rootless = tmp / "rootless"
@@ -491,6 +524,25 @@ def test_doctor_passes_a_box_that_can_build_and_names_the_first_miss_of_one_that
         if check == "cgroup":
             assert RELOGIN in lines[-1], said
         _ = broken.write_text(kept, encoding="utf-8")
+
+    # A kernel upgrade took the running kernel's modules (spec 226): /usr/lib/modules holds only the new one's.
+    # kernel misses, naming what is left and the reboot, and the later checks still run.
+    modules = tmp / "modules"
+    running = modules / os.uname().release
+    running.rename(modules / OLD_KERNEL)
+    code, lines, said = _doctor(capsys, monkeypatch, "--no-calls")
+    checks = _checks(lines)
+    assert code == 1, said
+    assert checks.get("kernel", ("", ""))[0] == "MISS", said
+    assert lines[-1].startswith("FAIL kernel: "), said
+    assert OLD_KERNEL in lines[-1] and REBOOT in lines[-1], said
+    assert all(name in checks for name in ROOTLESS_CHECKS + ("push",)), said
+    # A box with no modules at all (WSL, a container): the kernel is ok.
+    (modules / OLD_KERNEL).rmdir()
+    code, lines, said = _doctor(capsys, monkeypatch, "--no-calls")
+    assert _checks(lines).get("kernel", ("", ""))[0] == "ok", said
+    assert code == 0 and lines[-1] == "PASS", said
+    running.mkdir()
 
     # Both files hold another user's range and none of the user's: the pasted range starts past it, overlapping nothing.
     for name in ("subuid", "subgid"):
@@ -612,6 +664,7 @@ def test_doctor_passes_a_box_that_can_build_and_names_the_first_miss_of_one_that
     misses = [line for line in lines if LINE.match(line) and line.startswith("MISS")]
     assert code == 1, said
     assert len(misses) == 1 and "rudnik init" in misses[0], said
+    assert _checks(lines).get("kernel", ("", ""))[0] == "ok", said
 
     # The README's Arch section says how to keep the loop past logout and how to get each analyser on Arch.
     arch = _arch_section()
@@ -619,6 +672,10 @@ def test_doctor_passes_a_box_that_can_build_and_names_the_first_miss_of_one_that
     for tool in ANALYSERS:
         assert re.search(rf"\b{tool}\b", arch), (tool, arch)
     assert "pacman" in arch and ("AUR" in arch or "uv tool install" in arch), arch
+    # Spec 268: pmd 7 comes from its release zip with a Java runtime; the AUR's pmd fails to build on a current Arch.
+    assert "pmd-dist-<version>-bin.zip" in arch and "jre-openjdk" in arch, arch
+    # Its install line says to reboot when that upgrade took the kernel (spec 226).
+    assert "reboot before going on" in arch.splitlines()[0], arch
 
 
 # A loginctl that never answers: it sleeps past any proof's clock.

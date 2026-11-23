@@ -22,6 +22,11 @@ What it puts first on PATH is one stand-in script, recording each call:
   YAML in block style or JSON) gives the guest its user and authorized keys. The guest's SSH is reached on the host where
   `hostfwd=tcp:<addr>:<port>-:22` lands: on the host itself under `--network host`, else through `-p <ip>:<port>:<port>`.
   The guest has systemd's tools only as far as `cloud-init status` and `systemctl is-system-running` answer.
+- Spec 227: the guest runs kernel `uname -r` with its `/usr/lib/modules` folder, and answers its system's upgrade (`apt-get
+  ... upgrade`, `dnf upgrade`, `pacman -Su`, as root and with `-y` or `--noconfirm`; a world fault fails it). A lagging
+  guest's upgrade removes the running kernel's modules folder. `sudo systemctl reboot` drops the connection (255) and
+  boots the new kernel with a new `/proc/sys/kernel/random/boot_id`; the first read after it still answers the old one.
+  A word's `$(...)` runs in the guest's shell.
 - `curl`/`wget` (on the host or in a container) serve every URL: a cloud image's bytes, or for a published checksum file
   (`SHA256SUMS`, Fedora's signed `*-CHECKSUM`, Arch's `*.SHA256`) the sha256 of each image name it would list.
 - `ssh-keygen` makes a stand-in key pair (`-f`, `-N`, `-C`, `-t`; `-y`, `-R`). `ssh` and `scp` honour OpenSSH's options and
@@ -51,7 +56,9 @@ What it puts first on PATH is one stand-in script, recording each call:
 The base cache is under the fake home (`$XDG_CACHE_HOME` is unset, so `~/.cache`), which the walk keeps across its runs.
 """
 
+import ast
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -65,7 +72,10 @@ import tomllib
 import uuid
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import cast
+
+import pytest
 
 from rudnik import order as rudnik_order
 from rudnik import spec as rudnik_spec
@@ -158,6 +168,8 @@ ISOLATION = {
     "stricthostkeychecking": "accept-new",
 }
 SETUP_FAULTS = {"badsum", "tamper", "startup"}
+# Spec 227: each system's own package manager brings its guest up to date before the session.
+UPGRADERS = {"ubuntu": "apt-get", "fedora": "dnf", "arch": "pacman"}
 # qemu's user-network host address, joined from parts: the privacy walk reads any 10.x address as ours.
 QEMU_HOST = "10." + "0.2.2"
 # Spec 174's --pair walks, and what the pair row of each failing one names: the boxes, the twice-landed spec, the overlap.
@@ -792,9 +804,13 @@ def boot(c, args):
         (fs / d.lstrip("/")).mkdir(parents=True, exist_ok=True)
     (fs / "etc" / "os-release").write_text(f"ID={OS_ID.get(system, 'linux')}\n", encoding="utf-8")
     (fs / "var/lib/cloud/instance/boot-finished").write_text("", encoding="utf-8")
+    # Spec 227: the image's kernel runs, its modules folder beside it; the boot id changes at a reboot.
+    kernel = f"7.3.4-{system}"
+    (fs / "usr/lib/modules" / kernel).mkdir(parents=True, exist_ok=True)
     g = {"id": gid, "image": system, "system": system, "user": user, "keys": keys, "home": home, "mounts": [],
          "fs": str(fs), "size": ov.get("size") or 0, "free": WORLD.get("free", {}).get(system, 60) * GIB,
-         "base": sha(data), "owned": [], "hostname": hostname}
+         "base": sha(data), "owned": [], "hostname": hostname, "kernel": kernel, "next": kernel,
+         "boot_id": str(uuid.uuid4()), "old_id": "", "stale": 0}
     c2 = load(gid)
     c2["guest"], c2["addr"] = g, [addr, port]
     save(c2)
@@ -1532,7 +1548,15 @@ def login(g):
             "PATH": f"{home}/.local/bin:/usr/local/bin:/usr/bin:/bin", "SSH_CONNECTION": "192.0.2.2 50000 192.0.2.15 22"}
 
 
+SUBS = []
+
+
 def lex(text):
+    # Spec 227: a `$(...)` is kept whole, as a mark its word expands by running it then.
+    def keep(m):
+        SUBS.append(m[1])
+        return f"\x01{len(SUBS) - 1}\x01"
+    text = re.sub(r"\$\(([^()]*)\)", keep, text)
     lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
     lx.whitespace = " \t\r"
     lx.whitespace_split = True
@@ -1571,7 +1595,17 @@ def expand(sh, t):
     if t == "~" or t.startswith("~/"):
         t = home + t[1:]
     look = {**sh.vars, **sh.env}
-    return re.sub(r"\$\{(\w+)\}|\$(\w+)", lambda m: look.get(m[1] or m[2], ""), t)
+    t = re.sub(r"\$\{(\w+)\}|\$(\w+)", lambda m: look.get(m[1] or m[2], ""), t)
+    return re.sub("\x01(\\d+)\x01", lambda m: substitute(sh, SUBS[int(m[1])]), t)
+
+
+def substitute(sh, text):
+    buf = io.StringIO()
+    try:
+        script(sh.child(), text, Feed(""), buf)
+    except Exit:
+        pass
+    return buf.getvalue().rstrip("\n")
 
 
 def gpath(sh, p):
@@ -1703,6 +1737,50 @@ def flags(rest, valued=()):
     return letters, vals, pos
 
 
+def guest_now(g):
+    return load(g["id"])["guest"]
+
+
+def guest_set(g, **fields):
+    c = load(g["id"])
+    c["guest"].update(fields)
+    save(c)
+
+
+# Spec 227: a package manager brings the guest up to date, as root and unasked, or fails it as the world says. A
+# lagging guest's upgrade replaces its kernel: the running kernel's modules folder goes, the new one's comes.
+def upgrade(sh, name, rest):
+    g = sh.g
+    letters, _, pos = flags(rest)
+    if name == "pacman":
+        whole = {"S", "u"} <= letters
+        unasked = "--noconfirm" in letters
+    else:
+        whole = bool({"upgrade", "dist-upgrade", "full-upgrade"} & set(pos))
+        unasked = bool({"y", "--yes", "--assume-yes", "--assumeyes"} & letters)
+    if not whole:
+        return 0
+    if not sh.root:
+        print(f"{name}: you cannot perform this operation unless you are root.", file=sys.stderr)
+        return 1
+    if not unasked:
+        print("Do you want to continue? [Y/n] Abort.", file=sys.stderr)
+        return 1
+    if fault(g["system"]) == "upgrade":
+        note("upgrade", guest=g["id"], via=name, argv=[name, *rest], ok=False)
+        print(f"{name}: the mirror could not be reached", file=sys.stderr)
+        return 1
+    now = guest_now(g)
+    if g["system"] in WORLD.get("lagging", []) and now["next"] == now["kernel"]:
+        modules = Path(g["fs"]) / "usr/lib/modules"
+        shutil.rmtree(modules / now["kernel"], ignore_errors=True)
+        newer = now["kernel"].replace("7.3.4", "7.3.5", 1)
+        (modules / newer).mkdir(parents=True, exist_ok=True)
+        guest_set(g, next=newer)
+    note("upgrade", guest=g["id"], via=name, argv=[name, *rest], ok=True)
+    return 0
+
+
 def lines_of(sh, feed, pos):
     if pos:
         h = ghost(sh.g, gpath(sh, pos[0]))
@@ -1761,7 +1839,7 @@ def df(g, rest):
 
 
 def run(sh, args, env, feed, out):
-    name, rest = PurePosixPath(args[0]).name, args[1:]
+    name, rest = PurePosixPath(args[0]).name or args[0], args[1:]
     note("guest", guest=sh.g["id"], argv=args, root=sh.root, cwd=sh.cwd)
     g = sh.g
     if name in ("exec", "nohup", "builtin", "time"):
@@ -1906,9 +1984,24 @@ def run(sh, args, env, feed, out):
     if name == "cloud-init":
         emit(out, "status: done\n" if "status" in rest else "")
         return 0
+    if name == "systemctl" and "reboot" in rest:
+        # Spec 227: the guest reboots into the kernel its packages hold; the SSH connection drops with it.
+        if not sh.root:
+            print("Failed to reboot: Interactive authentication required.", file=sys.stderr)
+            return 1
+        now, new = guest_now(g), str(uuid.uuid4())
+        guest_set(g, old_id=now["boot_id"], boot_id=new, kernel=now["next"], stale=1)
+        note("reboot", guest=g["id"], before=now["boot_id"], after=new)
+        print("Connection to 127.0.0.1 closed by remote host.", file=sys.stderr)
+        raise Exit(255)
     if name == "systemctl":
         emit(out, "running\n" if "is-system-running" in rest else "")
         return 0
+    if name == "uname":
+        emit(out, (guest_now(g)["kernel"] if "-r" in rest else "Linux") + "\n")
+        return 0
+    if name in ("apt-get", "apt", "dnf", "yum", "pacman"):
+        return upgrade(sh, name, rest)
     if name == "mkdir":
         letters, _, pos = flags(rest, {"-m", "--mode"})
         for p in pos:
@@ -2003,6 +2096,14 @@ def run(sh, args, env, feed, out):
             emit(out, feed.take())
             return 0
         for p in pos:
+            if gpath(sh, p) == "/proc/sys/kernel/random/boot_id":
+                # Spec 227: the old SSH server answers once more after a reboot, with the old boot's id.
+                now = guest_now(g)
+                said = now["old_id"] if now["stale"] else now["boot_id"]
+                guest_set(g, stale=max(0, now["stale"] - 1))
+                note("boot-id", guest=g["id"], answered=said)
+                emit(out, said + "\n")
+                continue
             h = ghost(g, gpath(sh, p))
             if not h.is_file():
                 print(f"cat: {p}: No such file or directory", file=sys.stderr)
@@ -3158,6 +3259,7 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
         host_keys: str | None = None,
         staged: bool = False,
         pair: str | None = None,
+        lagging: bool = False,
     ) -> Walk:
         state, here, bin_, scratch = (
             tmp_path / f"{part}-{name}" for part in ("state", "here", "bin", "tmp")
@@ -3183,6 +3285,8 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
             },
             "harness": str(checkout / "tools" / "rehearse.py"),
             "pair": pair,
+            # Spec 227: the Arch image's kernel lags its mirror, so its upgrade replaces the running kernel's modules.
+            "lagging": ["arch"] if lagging else [],
         }
         _ = (state / "world.json").write_text(json.dumps(world), encoding="utf-8")
         _tools(
@@ -3262,7 +3366,7 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
             if faults.get(system) == "interrupt":
                 break
         booting = [s for s in reached if faults.get(s) not in SETUP_FAULTS]
-        sessioned = [s for s in booting if faults.get(s) != "small"]
+        sessioned = [s for s in booting if faults.get(s) not in ("small", "upgrade")]
 
         # Nothing of a run outlives it: not on a pass, a failed setup, the deadline or an interruption.
         made = [
@@ -3568,6 +3672,63 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
                     "git, Python or podman installed by the harness, not the README",
                     argv,
                 )
+            # Spec 227: the guest brought up to date by its own package manager before the session; the Arch guest,
+            # whose running kernel's modules the upgrade replaced, rebooted, back with a new boot id, cloud-init waited
+            # for again, all before the bootstrap.
+            upgraded = [at for at, r in mine_rows if r["kind"] == "upgrade" and r["ok"]]
+            assert upgraded and upgraded[0] < began[0], (
+                *who,
+                "the guest's upgrade before its session",
+                [r for _, r in mine_rows if r["kind"] == "upgrade"],
+            )
+            assert log[upgraded[0]]["via"] == UPGRADERS[system], (
+                *who,
+                "the system's own package manager",
+                log[upgraded[0]],
+            )
+            reboots = [at for at, r in mine_rows if r["kind"] == "reboot"]
+            if not lagging or system != "arch":
+                assert not reboots, (*who, "no reboot of a guest whose kernel stayed")
+                continue
+            assert len(reboots) == 1 and upgraded[0] < reboots[0] < installer[0], (
+                *who,
+                "one reboot, after the upgrade and before the bootstrap",
+                reboots,
+            )
+            ids = [
+                (at, str(r["answered"]))
+                for at, r in mine_rows
+                if r["kind"] == "boot-id"
+            ]
+            rebooted = log[reboots[0]]
+            assert [
+                at for at, i in ids if at < reboots[0] and i == rebooted["before"]
+            ], (
+                *who,
+                "the boot id read before the reboot",
+                ids,
+            )
+            back = [at for at, i in ids if at > reboots[0] and i == rebooted["after"]]
+            assert back and back[0] < installer[0], (
+                *who,
+                "asked until the guest answers the new boot id, the old one's answer not taken for it",
+                ids,
+            )
+            waits = [
+                at
+                for at, r in mine_rows
+                if r["kind"] == "guest"
+                and _strs(r["argv"])[:1] == ["cloud-init"]
+                and {"status", "--wait"} <= set(_strs(r["argv"]))
+            ]
+            assert not [at for at in waits if reboots[0] < at < back[0]], (
+                *who,
+                "no cloud-init wait before the new boot answered",
+            )
+            assert [at for at in waits if back[0] < at < installer[0]], (
+                *who,
+                "the new boot's cloud-init waited for before the bootstrap",
+            )
         for r in kind("scp-file"):
             if r["into"]:
                 host = Path(str(r["host"]))
@@ -3747,7 +3908,7 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
 
     try:
         # Spec 88: Fedora's stranger fails its own waits and checks, installs and lands the demo: still three passes.
-        done, report, log, sessions = walk("pass", {"fedora": "habits"})
+        done, report, log, sessions = walk("pass", {"fedora": "habits"}, lagging=True)
         assert done.returncode == 0, (
             "three passes exit 0",
             done.stdout,
@@ -3917,23 +4078,42 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
         no_login = {k: v for k, v in creds.items() if k != "CLAUDE_CODE_OAUTH_TOKEN"}
         one_family = {"CLAUDE_CODE_OAUTH_TOKEN": creds["CLAUDE_CODE_OAUTH_TOKEN"]}
         blank_rows = f'DEEPSEEK_API_KEY=""\nKIMI_API_KEY=   \nDEEPSEEK_API_KEY={overridden}\nDEEPSEEK_API_KEY=\n'
-        assert not (home / ".codex" / "auth.json").exists() and not keys_env.exists()
-        for name, given, rows_, missing in (
+        auth = home / ".codex" / "auth.json"
+        assert not auth.exists() and not keys_env.exists()
+        # Spec 242: a Codex sign-in whose refresh token is blank is a login the kit does not use, so no second family.
+        refused_codex = f"xsentinel-refusedcodex-{nonce}"
+        refused_auth = json.dumps(
+            {"tokens": {"access_token": refused_codex, "refresh_token": ""}}
+        )
+        for name, given, staged_file, missing in (
             (
                 "nologin",
                 no_login,
                 None,
                 ("CLAUDE_CODE_OAUTH_TOKEN", "claude setup-token"),
             ),
-            ("onefamily", one_family, blank_rows, ("second model family",)),
+            (
+                "onefamily",
+                one_family,
+                (keys_env, blank_rows),
+                ("second model family",),
+            ),
+            (
+                "refusedcodex",
+                one_family,
+                (auth, refused_auth),
+                ("second model family", "refresh_token"),
+            ),
         ):
-            if rows_ is not None:
-                _ = keys_env.write_text(rows_, encoding="utf-8")
-                keys_env.chmod(0o600)
+            if staged_file is not None:
+                staged_file[0].parent.mkdir(parents=True, exist_ok=True)
+                _ = staged_file[0].write_text(staged_file[1], encoding="utf-8")
+                staged_file[0].chmod(0o600)
             try:
                 done, report, log, _ = walk(name, {}, given=given, refused=True)
             finally:
                 keys_env.unlink(missing_ok=True)
+                auth.unlink(missing_ok=True)
             said = done.stdout + done.stderr
             assert done.returncode == 1, (name, "a run that cannot pass exits 1", said)
             errors = [row for row in report.splitlines() if "Setup error:" in row]
@@ -3943,7 +4123,7 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
                 missing,
                 report,
             )
-            if name == "onefamily":
+            if name in ("onefamily", "refusedcodex"):
                 assert "CLAUDE_CODE_OAUTH_TOKEN" not in errors[0], (
                     "the session's login counted; the second family is what is missing",
                     errors[0],
@@ -3954,10 +4134,11 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
                 if row.lstrip().startswith("#")
                 and any(re.search(rf"\b{image}\b", row.lower()) for image in IMAGES)
             ], (name, "no system section", report)
-            assert overridden not in report and overridden not in said, (
-                name,
-                "a keys.env value in the report or output",
-            )
+            for sentinel in (overridden, refused_codex):
+                assert sentinel not in report and sentinel not in said, (
+                    name,
+                    "a staged credential's value in the report or output",
+                )
             ran = [
                 r
                 for r in log
@@ -3970,11 +4151,36 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
             ]
             assert not ran, (name, "no runner built and no VM run", ran, said)
 
+        # Spec 242: the rehearsal judges a staged Codex login by the kit's own rule (rudnik.seats._login_file and READY),
+        # not a copy of it.
+        stage = ast.parse(
+            (ROOT / "tools" / "rehearse_stage.py").read_text(encoding="utf-8")
+        )
+        defined = {
+            n.name
+            for n in ast.walk(stage)
+            if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+        }
+        from_seats = {
+            a.name
+            for n in ast.walk(stage)
+            if isinstance(n, ast.ImportFrom) and n.module == "rudnik.seats"
+            for a in n.names
+        }
+        assert "_codex_counts" not in defined, (
+            "the rehearsal keeps its own Codex rule",
+            sorted(defined),
+        )
+        assert {"_login_file", "READY"} <= from_seats, (
+            "the rehearsal judges a Codex login by the kit's _login_file and READY",
+            sorted(from_seats),
+        )
+
         # Spec 135: a key staged in keys.env alone is a yes as well, its seat the README's Seats and families row that
         # names it; a Codex login with no key turns no metered seat on, and no config.toml is staged.
         kimi, codex = f"sk-sentinel-kimi-{nonce}", f"sentinel-codex-{nonce}"
-        secrets += [kimi, codex]
-        auth = home / ".codex" / "auth.json"
+        codex_refresh = f"sentinel-codex-refresh-{nonce}"
+        secrets += [kimi, codex, codex_refresh]
         for name, path, text, want in (
             (
                 "kimi",
@@ -3982,7 +4188,14 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
                 f"KIMI_API_KEY={kimi}\n",
                 {"seats": {"kimi": {"use": True}}},
             ),
-            ("codex", auth, json.dumps({"tokens": {"access_token": codex}}), None),
+            (
+                "codex",
+                auth,
+                json.dumps(
+                    {"tokens": {"access_token": codex, "refresh_token": codex_refresh}}
+                ),
+                None,
+            ),
         ):
             _ = path.write_text(text, encoding="utf-8")
             path.chmod(0o600)
@@ -4005,7 +4218,7 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
             {"ubuntu": "partial", "fedora": "samefamily", "arch": "absent"},
             {"ubuntu": "offmain", "fedora": "claim", "arch": "question"},
             {"ubuntu": "failed", "fedora": "missing", "arch": "deadline"},
-            {"fedora": "dnf"},
+            {"fedora": "dnf", "ubuntu": "upgrade"},
         )
         dnf_at = next(at for at, row in enumerate(rows, 1) if DNF in row)
         for n, faults in enumerate(cases):
@@ -4054,6 +4267,11 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
                         dnf_at,
                         text,
                     )
+            if "upgrade" in by:
+                # Spec 227: an upgrade that fails is a failed setup that names it.
+                assert re.search(r"(?im)^.*\bsetup:.*\bupgrade", by["upgrade"]), by[
+                    "upgrade"
+                ]
             if "deadline" in by:
                 assert re.search(r"(?i)deadline|timed? ?out", by["deadline"]), by[
                     "deadline"
@@ -4207,6 +4425,33 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
             )
             row = "\n".join(lines[at[0] : end])
             acts = [cast(dict[str, object], s["pair"]) for s in sessions]
+            # Spec 227: a pair system cuts no plan line, and is judged alone as well: a box that took nothing fails.
+            alone = _sections(report, ("arch-1", "arch-2"))
+            assert not [
+                p for p in alone.values() if "The plan line was cut into" in p
+            ], (
+                case,
+                "no plan-line row for a pair system",
+                report,
+            )
+            idle = "this box took nothing from the shared remote"
+            if case == "pass":
+                assert all("- Verdict: PASS" in p for p in alone.values()), (
+                    case,
+                    report,
+                )
+            if case == "both":
+                second = str(next(d for d in acts if d["role"] == 1)["box"])
+                took = next(n for n in alone if re.search(rf"\b{n}\b", second))
+                assert "- Verdict: FAIL" in alone[took] and idle in alone[took], (
+                    case,
+                    "the box that took nothing fails, and says so",
+                    alone[took],
+                )
+                assert not [n for n, p in alone.items() if n != took and idle in p], (
+                    case,
+                    report,
+                )
             if case == "pass":
                 assert done.returncode == 0, (case, "a pair that passes exits 0", said)
                 for did in acts:
@@ -4261,6 +4506,12 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
                 each,
                 text,
             )
+            # Spec 243: each ask is exact and fenced, so a builder has no room to gold-plate past the ~30 lines.
+            fenced = "\n".join(rudnik_spec.section(text, "Out of scope"))
+            exact = "byte-order-mark" in fenced and rudnik_spec.size(text) == 30
+            assert exact, (each, text)
+            if each == lines_:
+                assert "newline bytes" in text and "exits 1" in text, (each, text)
         for first_, second_ in ((top, lines_), (lines_, top)):
             bare, work = tmp_path / f"take-{first_}.git", tmp_path / f"take-{first_}"
             _ = shutil.copytree(served, bare)
@@ -4289,3 +4540,50 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
         for pid in pids:
             if _alive(pid):
                 os.kill(pid, signal.SIGKILL)
+
+
+def test_rehearse_guest_upgrade_and_reboot_end_at_the_setup_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 227: the guest's upgrade and the wait for its new boot id run inside the setup deadline, not past it."""
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    rehearse = importlib.import_module("rehearse")
+    now = [0.0]
+    clock = SimpleNamespace(
+        monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)
+    )
+    monkeypatch.setattr(rehearse, "time", clock)
+    asked: list[str] = []
+
+    class Guest(rehearse.Vm):
+        """SSH to a guest whose upgrade takes `upgrade_s` and whose new boot answers from `back_at` on."""
+
+        def __init__(self, upgrade_s: float, back_at: float) -> None:
+            super().__init__("rudnik-rehearsal-arch-test", tmp_path)
+            self.upgrade_s, self.back_at, self.reads = upgrade_s, back_at, 0
+
+        def ssh(self, command: str, timeout: float = 1800, check: bool = True) -> str:
+            asked.append(command)
+            took = self.upgrade_s if "pacman" in command else 1.0
+            if took > timeout:  # rehearse_stage._run: a call past its timeout fails
+                now[0] += max(timeout, 0.0)
+                raise rehearse.Setup(f"`ssh {command[:20]}` passed {timeout:.0f} s")
+            now[0] += took
+            if "pacman" in command:
+                return "old-boot\n"
+            self.reads += "boot_id" in command
+            return (
+                "new-boot" if now[0] >= self.back_at and self.reads > 1 else "old-boot"
+            )
+
+    # 10 s left, an upgrade of 30 s: a setup error that names the upgrade, and nothing after it.
+    with pytest.raises(rehearse.Setup, match=r"the guest's upgrade .* passed 10 s"):
+        rehearse._current(Guest(30, 0), 10.0, rehearse.UPGRADE["arch"])
+    assert len(asked) == 1, ("no step after the failed upgrade", asked)
+
+    # The upgrade took the kernel's modules; the new boot first answers after the deadline: no session starts.
+    now[0], asked[:] = 0.0, []
+    with pytest.raises(rehearse.Setup, match="did not come back from its reboot"):
+        rehearse._current(Guest(1, 12), 10.0, rehearse.UPGRADE["arch"])
+    assert "sudo systemctl reboot" in asked, asked
+    assert not [c for c in asked if "cloud-init" in c], ("no session's wait", asked)

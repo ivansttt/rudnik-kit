@@ -6,7 +6,7 @@ A metered key is asked about on its own, once (spec 030): --yes never says yes t
 import sys
 from dataclasses import asdict
 
-from rudnik import cli, conf, detect, quota, route, seats
+from rudnik import cli, conf, detect, local, quota, route, seats
 
 YES = "--yes"
 ONE_FAMILY = "one-family"
@@ -164,7 +164,12 @@ def main(args: list[str]) -> int:
         raise cli.Refused(f"stdin is not a terminal, so init cannot ask: pass {YES}")
     found_path, mine_path = conf.found_path(), conf.mine_path()
     old = conf.found() if found_path.exists() else None
-    here = {name: asdict(seat) for name, seat in sorted(seats.found().items())}
+    # An ollama that answers is a seat, its url and model written beside it (spec 249).
+    endpoints = local.find()
+    found = seats.found(endpoints=endpoints)
+    here = {name: asdict(seat) for name, seat in sorted(found.items())}
+    for name, endpoint in endpoints.items():
+        here.get(name, {}).update(endpoint if conf.is_table(endpoint) else {})
     for name, seat in here.items():
         if seat["metered"] is True:
             seat.update(metered_answer(name, old, yes))

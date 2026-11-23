@@ -7,8 +7,10 @@ its runs is first on PATH. os.execv and os._exit are stubbed to record their cal
 and return. The stamp is moved back an hour between the loop's passes.
 
 Spec 194: the walk opens on an origin with no tag above v0.1.0, then makes v0.2.0 again with a CHANGELOG.md, whose section
-`rudnik update` prints under the proved line. It ends on the kit's own CHANGELOG.md, which opens at 0.1.0."""
+`rudnik update` prints under the proved line. It ends on the kit's own CHANGELOG.md, which has a section for
+pyproject.toml's version."""
 
+import importlib
 import json
 import os
 import re
@@ -24,6 +26,7 @@ ROOT = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import kit  # pyright: ignore[reportImplicitRelativeImport]
 from test_update_release import (  # pyright: ignore[reportImplicitRelativeImport]
     EXTRA,
     PROVED,
@@ -304,11 +307,94 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
         box.checkout / EXTRA in mentioned(call) for call in stand.uv_calls()
     ), stand.uv_calls()
 
-    # The kit's own release: CHANGELOG.md has one 0.1.0 section, pyproject.toml says 0.1.0, and tools/privacy.py passes it.
+    # The kit's own release: CHANGELOG.md has one section for the version pyproject.toml says, and tools/privacy.py passes it.
     notes = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert len(re.findall(r"^## 0\.1\.0", notes, re.MULTILINE)) == 1, notes
     with open(ROOT / "pyproject.toml", "rb") as pyproject:
-        assert tomllib.load(pyproject)["project"]["version"] == "0.1.0"
+        version = tomllib.load(pyproject)["project"]["version"]
+    heading = rf"^## {re.escape(version)}(\s|$)"
+    assert len(re.findall(heading, notes, re.MULTILINE)) == 1, (version, notes)
+    privacy = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "privacy.py"), "CHANGELOG.md"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+    )
+    assert privacy.returncode == 0, privacy.stdout + privacy.stderr
+
+
+RELEASE = """## 0.2.0 — 23 Nov 2026
+
+- A second family without a second subscription: a model server on your own machine (ollama, llama.cpp, vLLM) is a seat and
+  family of its own, `local`, that reviews; `rudnik init` finds an ollama, `rudnik doctor` proves it. Gemini CLI is a seat too.
+- A word to the loop: `rudnik note` tells a building feature something, `rudnik reject` sends a landing back with a note,
+  `rudnik withdraw` drops a spec nobody wants, `rudnik hold` stops a project taking new work, `rudnik pause` does it for one box,
+  and `rudnik remove` takes a project off a box.
+- The loop mends its own stops: a third red or findings round, and a build that made no commit, go to the planner once; the last
+  round's leftover findings land as a spec of their own; a spec stopped three times is split; a broken npm cache is rebuilt.
+- Fewer wasted rounds: another family reads each spec before its build (`[review] spec = false` turns it off); opt-in, a third
+  family confirms a blocking finding (`[review] confirm`) and judges a red the reruns leave (`[review] red`); the lock plug-in
+  hears a builder's dispute of a locked test once.
+- Sessions: `rudnik add` also installs a `rudnik-plan` skill that turns an idea into PLAN.md lines, and `rudnik push` takes a
+  hand-written commit through the gate to `main`.
+- The board page acts from a phone: answer the planner, note, withdraw, reject, retry, stop and hold; it installs as a web app,
+  says which box is unfit, lists the `**you:**` boxes to judge with their screenshots, and shows each feature's ledger.
+- The gate fits the project: a Node project runs the Node its package.json or .nvmrc asks for; gitleaks and osv-scanner block a
+  secret or a vulnerable package the branch added; doctor names only the analysers a project needs; opt-in, a gate runs the units
+  a branch's files reach first (`[workers] reach`), and a spec that names a bench gets it measured (`plugins/bench`).
+- Many boxes: one box tries a new release first and the others follow its card; a kit that cannot start is put back; each card
+  carries its tools' versions; `plugins/settings` keeps `~/.claude` the same on each box; a Mac runs `rudnik service` as launchd
+  agents, and a WSL box without systemd is told the switch.
+- Fixes: a call's proxy on podman 5.8 and newer, the README's pmd and uninstall, the lock on a project whose check runs no named
+  file alone, and many smaller ones.
+"""
+
+FIRST = """## 0.1.0 — 20 Nov 2026
+
+- The loop: a plan cut into specs, each built in a sandbox, gated with `just check`, reviewed by another model family and landed.
+- The seats: the work runs on the model seats a developer already has, on the hardware `rudnik doctor` detects.
+- The plug-ins in `plugins/`: alerts, analysers, board, gpu, lock, night, update and workers, each a package of its own.
+- `rudnik update`: proves the newest release tag on origin beside the running kit, switches to it when the box is idle and puts
+  the running release back when the new one fails.
+"""
+
+
+def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 293: the kit's pyproject.toml says 0.2.0, CHANGELOG.md opens on its section above 0.1.0's unchanged one, the
+    update plug-in installed as `uv tool install --with plugins/update` would reads the nine bullets' lines for v0.2.0, and
+    tools/privacy.py passes CHANGELOG.md."""
+    version = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=True,
+    ).stdout
+    assert version == "0.2.0\n", version
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert changelog.splitlines()[2] == "## 0.2.0 — 23 Nov 2026", changelog
+    assert changelog == "# Changelog\n\n" + RELEASE + "\n" + FIRST, changelog
+
+    update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
+    monkeypatch.chdir(ROOT)
+    notes: list[str] = update._notes(Path("."), "v0.2.0")
+    bullets = [line for line in RELEASE.splitlines()[1:] if line.strip()]
+    assert notes == bullets, notes
+    assert len([line for line in notes if line.startswith("- ")]) == 9, notes
+    assert notes[0].startswith("- A second family without a second subscription"), notes
+    assert update._notes(Path("."), "v0.1.0") == [
+        line for line in FIRST.splitlines()[1:] if line.strip()
+    ]
+
     privacy = subprocess.run(
         [sys.executable, str(ROOT / "tools" / "privacy.py"), "CHANGELOG.md"],
         cwd=ROOT,

@@ -3,6 +3,7 @@
 It imports no sandbox, so the core still imports one way: the sandbox wires it into its wrapper and its lines.
 """
 
+import json
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -75,18 +76,21 @@ def ending(end: Callable[[], None], what: str) -> Iterator[None]:
 @contextmanager
 def egress(
     runtime: str, tree: Path, call: str, allowed_hosts: list[str] | None
-) -> Iterator[None]:
+) -> Iterator[tuple[list[str], dict[str, str]]]:
     """Hold the call's internal network and its proxy passing allowed_hosts; leaving ends the proxy, then the network.
 
-    With allowed_hosts None (no hosts given, or the whole network) it holds nothing. A step that fails on the way in
-    ends what was made and raises Cannot naming the step, before the block runs.
+    It yields the options putting a container on the network alone, the proxy named at its address, and the variables
+    naming the proxy; with allowed_hosts None (no hosts given, or the whole network) it holds and yields nothing. A
+    step that fails on the way in ends what was made and raises Cannot naming the step, before the block runs.
     """
     if allowed_hosts is None:
-        yield
+        yield [], {}
         return
     network, proxy = _names(call)
     owner = f"{OWNER_LABEL}={_me()}"
-    _asked(runtime, f"create network {network}", "network", "create", "--internal", "--label", owner, network)  # fmt: skip
+    # podman's own DNS on an internal network answers outside names NXDOMAIN, so the proxy keeps the box's resolvers.
+    no_dns = ["--disable-dns"] if runtime == "podman" else []
+    _asked(runtime, f"create network {network}", "network", "create", "--internal", *no_dns, "--label", owner, network)  # fmt: skip
     with ending(lambda: _close(runtime, proxy, network), "its proxy and network"):
         _asked(
             runtime, f"run the proxy {proxy}",
@@ -97,13 +101,8 @@ def egress(
             _image(conf.load(), _project(tree)), "python3", "-I", EGRESS_TARGET, str(EGRESS_PORT), *(allowed_hosts or [NO_HOST]),
         )  # fmt: skip
         _asked(runtime, f"connect {proxy} to {network}", "network", "connect", network, proxy)  # fmt: skip
-        yield
-
-
-def joins(call: str) -> tuple[list[str], dict[str, str]]:
-    """The option that puts a container on the call's internal network alone, and the variables naming its proxy."""
-    network, proxy = _names(call)
-    return ["--network", network], dict.fromkeys(PROXY_VARIABLES, f"http://{proxy}:{EGRESS_PORT}")  # fmt: skip
+        host = f"{proxy}:{_address(runtime, proxy, network)}"
+        yield ["--network", network, "--add-host", host], dict.fromkeys(PROXY_VARIABLES, f"http://{proxy}:{EGRESS_PORT}")  # fmt: skip
 
 
 def allowed(hosts: list[str]) -> list[str] | None:
@@ -142,6 +141,21 @@ def _asked(runtime: str, step: str, *args: str) -> None:
     answer = _ask(runtime, *args)
     if answer.returncode != 0:
         raise Cannot(f"{runtime} could not {step}: {answer.stderr.strip()}")
+
+
+def _address(runtime: str, proxy: str, network: str) -> str:
+    """The proxy's address on the network, read by inspect; none read raises Cannot naming what was read instead."""
+    answer = _ask(runtime, "inspect", "--format", "json", proxy)
+    if answer.returncode != 0:
+        raise Cannot(f"{runtime} could not read the address of {proxy} on {network}: {answer.stderr.strip()}")  # fmt: skip
+    read = answer.stdout.strip()
+    try:
+        address = json.loads(read)[0]["NetworkSettings"]["Networks"][network]["IPAddress"]  # fmt: skip
+    except (ValueError, LookupError, TypeError):
+        address = None
+    if not isinstance(address, str) or not address.strip():
+        raise Cannot(f"{runtime} could not read the address of {proxy} on {network}: {read}")  # fmt: skip
+    return address.strip()
 
 
 def _close(runtime: str, proxy: str, network: str) -> None:

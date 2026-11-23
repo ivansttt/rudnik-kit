@@ -35,6 +35,7 @@ from test_loop import (  # pyright: ignore[reportImplicitRelativeImport]
 from test_stops import (  # pyright: ignore[reportImplicitRelativeImport]
     NOTHING,
     QUOTA_SECONDS,
+    _plan_role,  # pyright: ignore[reportPrivateUsage]
     _quota,  # pyright: ignore[reportPrivateUsage]
     _spec,  # pyright: ignore[reportPrivateUsage]
     _Walk,  # pyright: ignore[reportPrivateUsage]
@@ -141,6 +142,7 @@ def test_a_wait_goes_on_by_itself_and_keeps_the_count(
     try:
         # Codex's reading is fresh for the whole walk, so no tick spends its two seconds asking the fake for one.
         quota.note("codex", 1.0, start + FAR, "window")
+        _plan_role(box, ())  # no planner: the third empty build stops at its cap
         box.builds(walked, NOTHING, _quota(QUOTA_SECONDS), NOTHING)
 
         # One tick takes both; neither has a child yet.

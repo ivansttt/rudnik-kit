@@ -15,11 +15,12 @@ ATTEMPTS = 5
 GIT_TIMEOUT_SECONDS = 120
 SPEC = re.compile(r"\d+-\S+")
 NEXT = re.compile(r"next (\d+)")
+HOLD = re.compile(r"hold(?: (.*))?")  # the project's hold line (spec 259)
 CLAIM = re.compile(r"[0-9a-f]{8}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 WORD = re.compile(r"\S+")
 MOVED = ("(fetch first)", "(non-fast-forward)")
-HELD = ("building", "stopped", "retry")
+HELD = ("building", "stopped", "retry", "noted")
 CR = "\r"
 LANDED_WORDS = 2  # landed <sha>
 HELD_WORDS = 3  # <box> <state> <claim>, then a stopped line's why or a retry's note
@@ -63,7 +64,7 @@ def _spec_words(line: str) -> tuple[str, list[str]] | None:
 
 def moving(words: list[str]) -> bool:
     """A line's words, as `Order.specs` gives them: building, or a retry its holder has not applied yet (spec 164)."""
-    return words[1:2] in (["building"], ["retry"])
+    return words[1:2] in (["building"], ["retry"], ["noted"])
 
 
 def _body(line: str) -> tuple[str, str]:
@@ -135,7 +136,8 @@ class Order:
         self._set(spec, [box, "building", claim, *words[1:]])
 
     def land(self, spec: str, sha: str, claim: str, *held: str) -> None:
-        _ = self._hold(spec, claim, *(held or ("building",)))
+        # A noted line under the claim is a note on its way (spec 245): the landing takes it.
+        _ = self._hold(spec, claim, *(held or ("building", "noted")))
         self._set(spec, ["landed", sha])
 
     def reopen(self, spec: str, sha: str) -> None:
@@ -159,13 +161,37 @@ class Order:
         box = self._hold(spec, claim, "stopped")
         self._set(spec, [box, "retry", claim, *note.split()])
 
+    def note(self, spec: str, claim: str, words: str) -> None:
+        """A note to a building line under claim (spec 245): it reads noted, with the words, until its holder reads it."""
+        box = self._hold(spec, claim, "building")
+        self._set(spec, [box, "noted", claim, *words.split()])
+
     def resume(self, spec: str, claim: str) -> None:
-        box = self._hold(spec, claim, "stopped", "retry")
+        box = self._hold(spec, claim, "stopped", "retry", "noted")
         self._set(spec, [box, "building", claim])
 
     def release(self, spec: str, claim: str) -> None:
         self._hold(spec, claim, *HELD)
         self._set(spec, ["ready"])
+
+    def withdraw(self, spec: str) -> None:
+        """Spec's line to `withdrawn` when it reads ready or stopped (spec 238); Taken on any other line."""
+        words = self.specs().get(spec)
+        if words is None or not (words[:2] in READY or words[1:2] == ["stopped"]):
+            raise Taken(f"{spec} is neither ready nor stopped: {words}")
+        self._set(spec, ["withdrawn"])
+
+    def hold(self, why: str | None) -> None:
+        """The project's one `hold <why>` line first, or none when why is None (spec 259): every box's take reads it."""
+        ending = _body(self.lines[0])[1]
+        self.lines = [line for line in self.lines if not HOLD.fullmatch(_body(line)[0])]
+        if why is not None:
+            self.lines.insert(0, f"hold {why}".rstrip() + ending)
+
+    def holding(self) -> str | None:
+        """The why of the project's hold line ("" for a bare `hold`), None when there is none."""
+        found = (HOLD.fullmatch(_body(line)[0]) for line in self.lines)
+        return next((held[1] or "" for held in found if held), None)
 
     def free(self, claims: set[str], counted: bool = False) -> dict[str, list[str]]:
         """Every moving line whose claim is in claims back to ready, counted as the beat frees (FREES); their old words."""

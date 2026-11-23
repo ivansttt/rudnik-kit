@@ -1,0 +1,25 @@
+records 56d109b3dd23c7878ef1139e1ef79b6b01dcc1b8
+tests/test_add.py  its record names tests/test_module_budget.py
+tests/test_cli.py  its record names rudnik/verbs/push.py
+tests/test_creds.py  its record names README.md
+tests/test_demo.py  its record names tests/test_module_budget.py
+tests/test_doctor.py  its record names README.md
+tests/test_doctor_misses.py  its record names tests/test_module_budget.py
+tests/test_local_seat.py  its record names rudnik/verbs/push.py
+tests/test_lock_freeze.py  its record names tests/test_module_budget.py
+tests/test_loop.py  its record names rudnik/verbs/push.py
+tests/test_module_budget.py  the spec names it
+tests/test_note.py  its record names README.md
+tests/test_plan_verb.py  its record names rudnik/verbs/push.py
+tests/test_plugins.py  its record names rudnik/verbs/push.py
+tests/test_plugins_skipped.py  its record names rudnik/verbs/push.py
+tests/test_privacy.py  its record names tests/test_module_budget.py
+tests/test_push_commit.py  the spec names it
+tests/test_readme.py  its record names README.md
+tests/test_rehearse.py  its record names README.md
+tests/test_release.py  its record names README.md
+tests/test_remove.py  its record names README.md
+tests/test_sandbox.py  its record names rudnik/verbs/push.py
+tests/test_service.py  its record names tests/test_module_budget.py
+tests/test_split.py  its record names tests/test_module_budget.py
+tests/test_withdraw.py  its record names README.md
