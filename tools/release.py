@@ -12,10 +12,9 @@ from pathlib import Path
 PRIVACY = Path(__file__).resolve().parent / "privacy.py"
 WHO = {"NAME": "ivansttt", "EMAIL": "299481760+ivansttt@users.noreply.github.com"}
 OWNER = {f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in WHO.items()}
-GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
 READ_ROW = re.compile(r"(?m)^read-.*\n?")
 CLAIM_ROW = re.compile(r"(?m)^(\S+) \S+ building$")
-CHECK = '.check_runs[] | select(.name == "check") | .conclusion'
+LAND = re.compile(r"Land (\S+)\n\nTested-On: ([0-9a-f]{40})\n")
 
 
 def _run(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -35,17 +34,21 @@ def _out(cwd: Path, *args: str) -> str:
 
 
 def _source(src: Path) -> tuple[str, str]:
-    """HEAD checked (origin's main, clean, its check run green); the tag and the release repository."""
+    """HEAD checked (origin's main, clean, a landing the gate passed); the tag and the release repository."""
     head = _out(src, "git", "rev-parse", "HEAD")
     if _out(src, "git", "ls-remote", "origin", "refs/heads/main")[:40] != head:
         raise SystemExit(f"release: HEAD {head[:12]} is not origin's main")
     if _out(src, "git", "status", "--porcelain", "--untracked-files=normal"):
         raise SystemExit("release: the tree is dirty")
-    origin = _out(src, "git", "config", "--get", "remote.origin.url")
-    found = GITHUB.search(origin) or sys.exit("release: origin is not on GitHub")
-    api = f"repos/{found[1]}/{found[2]}/commits/{head}/check-runs"
-    if _out(src, "gh", "api", api, "--jq", CHECK).split()[:1] != ["success"]:
-        raise SystemExit("release: the check run `check` on HEAD did not succeed")
+    # Since 25 Nov 2026 GitHub Actions stays off here (its failure mails), so a release's proof is the gate's own green
+    # `just check`: HEAD is a `Land <spec>` merge of a gated branch onto its `Tested-On` main, and ORDER.md says it landed.
+    parents = _out(src, "git", "rev-parse", "HEAD^@").split()
+    found = LAND.match(_out(src, "git", "log", "-1", "--format=%B", "HEAD") + "\n")
+    order = _run(src, "git", "show", "HEAD:specs/ORDER.md").stdout.splitlines()
+    if not (found and parents[:1] == [found[2]] and len(parents) == 2):
+        raise SystemExit(f"release: HEAD {head[:12]} is not a landing the gate passed")
+    if f"{found[1]} landed {parents[1][:12]}" not in order:
+        raise SystemExit(f"release: ORDER.md does not say {found[1]} landed")
     meta = tomllib.loads((src / "pyproject.toml").read_text(encoding="utf-8"))
     return f"v{meta['project']['version']}", meta["project"]["urls"]["Repository"]
 

@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -154,6 +155,36 @@ def test_two_boxes_take_one_spec_and_the_remote_lets_one_win(
         check=False,
     )
     assert missing.returncode != 0
+
+    # A sibling's fetch or push in b holds b's lock (project.fetch): a commit's fetch waits for it, and so does its
+    # push, which moves b's origin/main too, so no git in b fails on a ref lock. Nothing reaches the remote meanwhile.
+    conf = importlib.import_module("rudnik.conf")
+    before = _remote(env, origin)[0]
+    made, held = threading.Event(), threading.Event()
+    pushed: list = []
+
+    def make_then_wait(read: object) -> dict[str, str]:
+        made.set()
+        assert held.wait(60)
+        return {"notes/later.txt": "later\n"}
+
+    later = threading.Thread(
+        target=lambda: pushed.append(order.commit(b, make_then_wait, "b writes later"))
+    )
+    with conf.locked(b):
+        later.start()
+        later.join(2)
+        assert later.is_alive() and not made.is_set()
+    assert made.wait(60)
+    with conf.locked(b):
+        held.set()
+        later.join(2)
+        assert later.is_alive() and pushed == [], pushed
+        assert _remote(env, origin)[0] == before
+    later.join()
+    head = _remote(env, origin)[0]
+    assert pushed == [head], (pushed, head)
+    assert _git(env, "-C", str(b), "rev-parse", "origin/main") == head
 
 
 def test_a_change_without_the_lines_claim_is_refused(

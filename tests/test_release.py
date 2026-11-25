@@ -1,4 +1,5 @@
-"""The release (spec 199): one clean commit on the release repository and `v<version>` on both remotes.
+"""The release (spec 199): one clean commit on the release repository and `v<version>` on both remotes; its proof (spec 295) is
+the gate's own landing, `Land <spec>`, not a GitHub check run.
 
 Every private string is joined from parts, so this file passes tools/privacy.py.
 """
@@ -47,11 +48,27 @@ def _release(env: dict[str, str], src: Path, words: Path) -> tuple[int, str]:
     return done.returncode, done.stdout + done.stderr
 
 
+def _land(env: dict[str, str], src: Path, spec: str, row: bool = True) -> str:
+    """HEAD's commit as the board lands it: `Land <spec>` merging it onto its parent, ORDER.md naming it landed (unless not row)."""
+    main, head = _git(env, src, "rev-parse", "HEAD^", "HEAD").split()
+    order = src / "specs" / "ORDER.md"
+    order.parent.mkdir(exist_ok=True)
+    rows = order.read_text(encoding="utf-8") if order.is_file() else ""
+    _ = order.write_text(rows + f"{spec} landed {head[:12]}\n" * row, encoding="utf-8")
+    _git(env, src, "add", "specs/ORDER.md")
+    tree = _git(env, src, "write-tree")
+    text = f"Land {spec}\n\nTested-On: {main}\nTests: the whole suite"
+    land = _git(env, src, "commit-tree", tree, "-p", main, "-p", head, "-m", text)
+    _git(env, src, "reset", "-q", "--hard", land)
+    _git(env, src, "push", "-q", "origin", "main")
+    return land
+
+
 def _bump(env: dict[str, str], src: Path, version: str, base: str) -> None:
     text = re.sub(r'(?m)^version = ".*"$', f'version = "{version}"', base)
     (src / "pyproject.toml").write_text(text, encoding="utf-8")
     _git(env, src, "commit", "-q", "-am", f"bump to {version}")
-    _git(env, src, "push", "-q", "origin", "main")
+    _ = _land(env, src, f"9-bump-{version}")
 
 
 def _refused(
@@ -91,20 +108,9 @@ def test_a_release_is_one_clean_commit_on_the_release_repository_and_a_tag_on_bo
         f'[url "{release}"]\n\tinsteadOf = {KIT}\n[url "{origin}"]\n\tinsteadOf = {CORE}\n',
         encoding="utf-8",
     )
-    # A stub gh: any path answers the check run `check` with the conclusion in tmp/conclusion.
-    conclusion = tmp_path / "conclusion"
-    conclusion.write_text("success\n", encoding="utf-8")
-    calls = tmp_path / "gh.calls"
-    gh = tmp_path / "bin" / "gh"
-    gh.write_text(
-        "#!/bin/sh\n"
-        f"printf '%s\\n' \"$*\" >> '{calls}'\n"
-        f"c=$(cat '{conclusion}')\n"
-        'case " $* " in *" --jq "*|*" --jq="*|*" -q "*) echo "$c"; exit 0;; esac\n'
-        'printf \'{"total_count":1,"check_runs":[{"name":"check","status":"completed","conclusion":"%s"}]}\\n\' "$c"\n',
-        encoding="utf-8",
-    )
-    gh.chmod(0o755)
+    # No gh on PATH: the proof is the gate's landing, read from git alone.
+    (tmp_path / "bin" / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    (tmp_path / "bin" / "gh").chmod(0o755)
 
     # 1. A source repository: two commits by a personal address, an archive/x tag, a box's claim rows in ORDER.md.
     box = _j("rov", "ka-07")
@@ -131,6 +137,8 @@ def test_a_release_is_one_clean_commit_on_the_release_repository_and_a_tag_on_bo
     _git(env, src, "commit", "-q", "-m", "second")
     _git(env, src, "remote", "add", "origin", CORE)
     _git(env, src, "push", "-q", "origin", "main", "archive/x")
+    second = _git(env, src, "rev-parse", "HEAD")
+    _ = _land(env, src, "008-b")
     history = _git(env, src, "rev-list", "HEAD").split()
     head = history[0]
 
@@ -151,7 +159,8 @@ def test_a_release_is_one_clean_commit_on_the_release_repository_and_a_tag_on_bo
         r for r in ours if not r.endswith("specs/ORDER.md")
     ]
     shipped = _git(env, release, "show", f"{first}:specs/ORDER.md") + "\n"
-    assert shipped == "next 9\n007-a ready\n006-c landed 4a30e38ebcd1\n", shipped
+    landed = f"006-c landed 4a30e38ebcd1\n008-b landed {second[:12]}\n"
+    assert shipped == "next 9\n007-a ready\n" + landed, shipped
     assert _git(env, origin, "rev-parse", "v0.1.0^{commit}") == head
     for sha in history:
         assert (
@@ -186,20 +195,41 @@ def test_a_release_is_one_clean_commit_on_the_release_repository_and_a_tag_on_bo
     # 3. The same version again is refused, naming the tag; 6. the release repository is unchanged.
     _refused(env, src, words, release, "v0.1.1")
 
-    # 4. A check run that failed on HEAD is refused, naming it.
+    # 4. A HEAD the gate did not land is refused, naming it: a commit pushed by hand, a `Land` whose ORDER.md lacks its row,
+    # a `Land` whose Tested-On is not its first parent.
     _bump(env, src, "0.1.2", base)
-    conclusion.write_text("failure\n", encoding="utf-8")
-    _refused(env, src, words, release, "check")
-    sha = _git(env, src, "rev-parse", "HEAD")
-    asked = calls.read_text(encoding="utf-8")
-    assert f"repos/ivansttt/rudnik-core/commits/{sha}/check-runs" in asked, asked
+    (src / "hand.md").write_text("# by hand\n", encoding="utf-8")
+    _git(env, src, "add", "hand.md")
+    _git(env, src, "commit", "-q", "-m", "Land 010-hand")
+    _git(env, src, "push", "-q", "origin", "main")
+    _refused(env, src, words, release, "not a landing the gate passed")
+    _ = _land(env, src, "011-rowless", row=False)
+    _refused(env, src, words, release, "ORDER.md", "011-rowless")
+    (src / "hand.md").write_text("# by hand again\n", encoding="utf-8")
+    _git(env, src, "commit", "-q", "-am", "again")
+    land = _land(env, src, "012-mistested")
+    text = f"Land 012-mistested\n\nTested-On: {land}\n"
+    forged = _git(
+        env,
+        src,
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD^",
+        "-p",
+        "HEAD^2",
+        "-m",
+        text,
+    )
+    _git(env, src, "reset", "-q", "--hard", forged)
+    _git(env, src, "push", "-q", "-f", "origin", "main")
+    _refused(env, src, words, release, "not a landing the gate passed")
 
     # 5. A private word in a tracked file is refused by file and line, never the word; ORDER.md's claim rows are no hit.
-    conclusion.write_text("success\n", encoding="utf-8")
     (src / "notes.md").write_text(f"# notes\nsee {word} here\n", encoding="utf-8")
     _git(env, src, "add", "notes.md")
     _git(env, src, "commit", "-q", "-m", "notes")
-    _git(env, src, "push", "-q", "origin", "main")
+    _ = _land(env, src, "013-notes")
     refs = _git(env, release, "for-each-ref")
     code, out = _release(env, src, words)
     assert code == 1 and "notes.md:2" in out, out
@@ -222,9 +252,6 @@ def _world(
         + gitconfig,
         encoding="utf-8",
     )
-    gh = tmp_path / "bin" / "gh"
-    gh.write_text("#!/bin/sh\necho success\n", encoding="utf-8")
-    gh.chmod(0o755)
     words = tmp_path / "words"
     words.write_text(_j("braz", "dica") + "\n", encoding="utf-8")
     src = tmp_path / "src"
@@ -255,7 +282,7 @@ def test_a_release_carries_every_tracked_file_whatever_the_ignore_rules(
     (src / ".gitignore").write_text("tools/\n", encoding="utf-8")
     _git(env, src, "add", ".gitignore")
     _git(env, src, "commit", "-q", "-m", "ignore")
-    _git(env, src, "push", "-q", "origin", "main")
+    _ = _land(env, src, "010-ignore")
 
     code, out = _release(env, src, words)
     assert code == 0, out

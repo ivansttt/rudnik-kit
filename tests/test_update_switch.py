@@ -324,6 +324,13 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
 
+PATCH = """## 0.2.1 — 25 Nov 2026
+
+- Fix: on a busy box two git processes raced on a project's shared clone, and a feature was charged a build turn it never had;
+  fetches, pushes and ref updates there now wait for the clone's lock.
+- A release is proved by the gate's own landing of its commit (`Land <spec>`), not by a GitHub check run.
+"""
+
 RELEASE = """## 0.2.0 — 23 Nov 2026
 
 - A second family without a second subscription: a model server on your own machine (ollama, llama.cpp, vLLM) is a seat and
@@ -365,7 +372,7 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
 ) -> None:
     """Spec 293: the kit's pyproject.toml says 0.2.0, CHANGELOG.md opens on its section above 0.1.0's unchanged one, the
     update plug-in installed as `uv tool install --with plugins/update` would reads the nine bullets' lines for v0.2.0, and
-    tools/privacy.py passes CHANGELOG.md."""
+    tools/privacy.py passes CHANGELOG.md. Spec 295: the kit says 0.2.1, whose section opens CHANGELOG.md above 0.2.0's unchanged one."""
     version = subprocess.run(
         [
             sys.executable,
@@ -378,14 +385,18 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.2.0\n", version
+    assert version == "0.2.1\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.2.0 — 23 Nov 2026", changelog
-    assert changelog == "# Changelog\n\n" + RELEASE + "\n" + FIRST, changelog
+    assert changelog.splitlines()[2] == "## 0.2.1 — 25 Nov 2026", changelog
+    assert changelog == "# Changelog\n\n" + PATCH + "\n" + RELEASE + "\n" + FIRST, (
+        changelog
+    )
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    patch = [line for line in PATCH.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.2.1") == patch
     notes: list[str] = update._notes(Path("."), "v0.2.0")
     bullets = [line for line in RELEASE.splitlines()[1:] if line.strip()]
     assert notes == bullets, notes

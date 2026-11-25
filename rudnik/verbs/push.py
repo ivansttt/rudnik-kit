@@ -84,11 +84,12 @@ def _land(name: str, here: Path, folder: Path) -> int:
             sys.stderr.write(f"rudnik: {name}: the gate on {sha[:12]}: {line}\n")
             raise cli.Refused(f"{name}: not green on {sha[:12]}; nothing pushed")
         to = f"{landing}:refs/heads/main"
-        pushed = project.git(name, "push", "--porcelain", "origin", to)
-        if pushed.returncode == 0:
-            _ = _out(name, "update-ref", "refs/remotes/origin/main", landing)
-            print(f"{name}: main is now at {landing}")
-            return 0
+        with conf.locked(project.main(name)):  # a push moves origin/main too
+            pushed = project.git(name, "push", "--porcelain", "origin", to)
+            if pushed.returncode == 0:
+                _ = _out(name, "update-ref", "refs/remotes/origin/main", landing)
+                print(f"{name}: main is now at {landing}")
+                return 0
         if not any(word in pushed.stdout for word in order.MOVED):
             raise cli.Refused(f"git push: {cli.one_line(pushed.stderr.strip())}")
         project.fetch(name)

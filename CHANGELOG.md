@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 25 Nov 2026
+
+- Fix: on a busy box two git processes raced on a project's shared clone, and a feature was charged a build turn it never had;
+  fetches, pushes and ref updates there now wait for the clone's lock.
+- A release is proved by the gate's own landing of its commit (`Land <spec>`), not by a GitHub check run.
+
 ## 0.2.0 — 23 Nov 2026
 
 - A second family without a second subscription: a model server on your own machine (ollama, llama.cpp, vLLM) is a seat and

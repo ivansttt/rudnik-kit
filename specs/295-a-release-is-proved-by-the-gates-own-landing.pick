@@ -1,0 +1,25 @@
+records c052e763d04a21efe32c657188a850725c2e5c3c
+tests/test_add.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt
+tests/test_alerts_stop.py  its record names pyproject.toml
+tests/test_board.py  its record names pyproject.toml
+tests/test_board_tools.py  its record names pyproject.toml
+tests/test_cli.py  its record names pyproject.toml
+tests/test_conf.py  its record names pyproject.toml
+tests/test_demo.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt
+tests/test_doctor.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt
+tests/test_doctor_misses.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt
+tests/test_install.py  its record names pyproject.toml
+tests/test_lock.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt
+tests/test_lock_freeze.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt
+tests/test_module_budget.py  its record names tests/test_red_judge.py
+tests/test_readme.py  its record names pyproject.toml
+tests/test_red_judge.py  the spec names it
+tests/test_rehearse.py  its record names CHANGELOG.md
+tests/test_release.py  the spec names it
+tests/test_report.py  its record names pyproject.toml
+tests/test_sandbox.py  its record names tests/test_red_judge.py
+tests/test_service.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt
+tests/test_update_back.py  its record names tests/test_update_switch.py
+tests/test_update_switch.py  the spec names it
+tests/test_update_trial.py  the spec names it
+tests/test_workers_spread.py  its record names tests/grants/295-a-release-is-proved-by-the-gates-own-landing.txt

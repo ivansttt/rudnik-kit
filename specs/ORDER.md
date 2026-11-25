@@ -1,4 +1,4 @@
-next 294
+next 296
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -292,3 +292,5 @@ next 294
 291-a-you-box-about-a-page-gets-its-shots-taken landed 9e6b74bd90c0
 292-the-board-shows-the-shots-beside-a-you-box landed 374112d67ee3
 293-release-0-2-0 landed 4eb31c768478
+294-the-order-waits-for-the-clones-lock landed c61ed8be79d2
+295-a-release-is-proved-by-the-gates-own-landing landed 2f559831ac44

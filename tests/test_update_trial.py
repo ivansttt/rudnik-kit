@@ -20,7 +20,10 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import kit  # pyright: ignore[reportImplicitRelativeImport]
-from test_update_release import PROVED, Box  # pyright: ignore[reportImplicitRelativeImport]
+from test_update_release import (  # pyright: ignore[reportImplicitRelativeImport]
+    PROVED,
+    Box,
+)
 
 from rudnik import cli, loop
 

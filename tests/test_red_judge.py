@@ -15,7 +15,13 @@ for path in (HERE, ROOT):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from test_loop import CLEAN, JUSTFILE, _end_ours, _script, _until  # pyright: ignore[reportPrivateUsage]
+from test_loop import (  # pyright: ignore[reportPrivateUsage]
+    CLEAN,
+    JUSTFILE,
+    _end_ours,
+    _script,
+    _until,
+)
 from test_stops import _commit, _spec, _Walk  # pyright: ignore[reportPrivateUsage]
 
 from rudnik import conf, order

@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from rudnik import cli
+from rudnik import cli, conf
 
 ORDER = "specs/ORDER.md"
 ATTEMPTS = 5
@@ -293,19 +293,20 @@ def commit(
     remote = dict(os.environ if remote_env is None else remote_env)
     env = _identity(repo, remote)
     for _ in range(ATTEMPTS):
-        _git(repo, "fetch", "-q", "origin", "main", env=remote)
+        with conf.locked(repo):  # the clone's lock, as project.fetch takes it
+            _git(repo, "fetch", "-q", "origin", "main", env=remote)
         base = _git(repo, "rev-parse", "origin/main")
         files = make(_reader(repo, base))
         if files is None:
             return None
         tree = _tree(repo, base, files)
         sha = _git(repo, "commit-tree", tree, "-p", base, "-m", message, env=env)
-        pushed = _run(
-            repo, "push", "--porcelain", "origin", f"{sha}:refs/heads/main", env=remote
-        )
-        if pushed.returncode == 0:
-            _git(repo, "update-ref", "refs/remotes/origin/main", sha)
-            return sha
+        to = f"{sha}:refs/heads/main"
+        with conf.locked(repo):  # a push moves origin/main in the clone too
+            pushed = _run(repo, "push", "--porcelain", "origin", to, env=remote)
+            if pushed.returncode == 0:
+                _git(repo, "update-ref", "refs/remotes/origin/main", sha)
+                return sha
         said = _decode(pushed.stdout)
         if not any(word in said for word in MOVED):
             words = (_decode(pushed.stderr) or said).strip()
