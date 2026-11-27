@@ -1,4 +1,4 @@
-next 296
+next 306
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -294,3 +294,13 @@ next 296
 293-release-0-2-0 landed 4eb31c768478
 294-the-order-waits-for-the-clones-lock landed c61ed8be79d2
 295-a-release-is-proved-by-the-gates-own-landing landed 2f559831ac44
+296-a-release-steps-back-over-the-boards-rows landed 63809f606d38
+297-the-rehearsals-config-says-whose-yes-it-holds landed 8e01ba999c05
+298-rudnik-push-in-a-clone-finds-its-project landed 3a36f7bc7004
+299-the-readme-says-what-add-pushes-what-runs-the-analysers-and-what-ubuntus-suite-needs landed 1292e6d4d18c
+300-298-review-left landed 0171a8df885d
+301-the-ready-bars-last-step-goes-public-by-the-release-repository landed ad2b80b3e0c0
+302-the-suite-passes-on-a-host-with-selinux-on landed 57f7d68a1a2c
+303-the-readme-gets-the-analysers-on-ubuntu-and-fedora landed b4186b068933
+304-release-0-2-2 landed 18f7266204a6
+305-spec-301-names-no-private-word landed c0f5773faa76

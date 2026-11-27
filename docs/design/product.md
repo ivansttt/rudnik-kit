@@ -329,8 +329,8 @@ session that holds only the README installs the kit and lands the demo feature.
 6. Each run leaves `rudnik report` (machine class, families, timings, stop and wait codes; no text
    the tester or a tool wrote) as `docs/ready/<n>.md`.
 
-When two passes stand, the root commit is made, the last privacy read runs, and the repository
-becomes public.
+When two passes stand, the last privacy read runs on every release the release repository holds, and the
+release repository becomes public.
 
 ## Risks, and what each costs
 

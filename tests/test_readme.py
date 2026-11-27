@@ -46,8 +46,8 @@ for path in (HERE, ROOT):
 
 import kit
 
-from rudnik import cli, conf, image, mounts, project, sweep, vendors
-from rudnik.verbs import service
+from rudnik import cli, conf, image, mounts, order, project, sweep, vendors
+from rudnik.verbs import add, service
 
 README = ROOT / "README.md"
 # 122 lines on main before spec 154, plus the eight at most it gives the Status line and the Developing section;
@@ -450,3 +450,69 @@ def test_the_readmes_own_push_reaches_main_after_add_and_after_the_kit_pushes(
     assert plan.count(wanted) == 2, plan
     _ = _git(env, "--git-dir", str(bare), "merge-base", "--is-ancestor", landed, "main")
     assert _git(env, "--git-dir", str(bare), "show", "main:specs/ORDER.md") == "next 2"
+
+
+def test_the_readme_names_what_add_pushes_and_what_runs_the_analysers() -> None:
+    """Spec 299: "Nothing else" stands after what `rudnik add` and `rudnik push` push, and the analysers say what runs them."""
+    text = README.read_text(encoding="utf-8")
+    start = text.index("## What it does to your repository")
+    section = text[start : text.index("\n## ", start + 1)]
+    for path in (project.SETTINGS, order.ORDER, *add.SKILLS):
+        assert f"`{path}`" in section, path
+    assert section.index("`rudnik add` pushes") < section.index("Nothing else"), section
+    assert section.index("`rudnik push` pushes") < section.index("Nothing else"), (
+        section
+    )
+    analysers = next(
+        line
+        for line in text.splitlines()
+        if "the analysers" in line and "pacman" in line
+    )
+    assert (
+        "`plugins/analysers`" in analysers and "--with ./plugins/analysers" in analysers
+    ), analysers
+    assert (ROOT / "plugins" / "analysers" / "pyproject.toml").is_file()
+    # The suite's set-up runs `python3 -m venv` on the host (rudnik/sandbox.py VENV_FIRST), which Debian and Ubuntu ship apart.
+    developing = text[text.index("## Developing") : text.index("## When it stops")]
+    assert "the package `python3-venv`" in developing, developing
+
+
+def test_the_readme_gets_the_analysers_on_ubuntu_and_fedora_too() -> None:
+    """Spec 303: the analysers line gives, beside pacman's, the apt and dnf lines each verified on a fresh Ubuntu 24.04 and
+    Fedora 43, and the release binaries gitleaks and osv-scanner come from there (Ubuntu's gitleaks 8.16 has no `dir`).
+    The line grows and none is added (README.md stays 152 lines), its Arch text is as it was, and neither new package line
+    is one of the prerequisites' sudo package commands, which the rehearsal holds to one a line."""
+    lines = README.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 152, len(lines)
+    analysers = next(
+        line for line in lines if "the analysers" in line and "pacman" in line
+    )
+    arch = (
+        "On a headless box `sudo loginctl enable-linger $USER` keeps the loop past logout; the analysers, which only the"
+        " `plugins/analysers` plug-in runs (`--with ./plugins/analysers` on the install line under Plug-ins, or"
+        " `--join`): `ruff`, `shellcheck`, `gitleaks` and `osv-scanner` by pacman, `pmd` 7 from its release zip"
+        " (`pmd-dist-<version>-bin.zip` of github.com/pmd/pmd/releases unzipped, its `bin/pmd` linked into"
+        " `~/.local/bin`, with `sudo pacman -S --needed --noconfirm jre-openjdk unzip curl`; the AUR's `pmd` fails to"
+        " build and its `pmd-bin` is PMD 6), `basedpyright` and `semgrep` by `uv tool install`."
+    )
+    assert analysers.startswith(arch + " "), ("the Arch text is unchanged", analysers)
+    for named in (
+        "sudo apt install -y shellcheck default-jre-headless unzip curl",
+        "sudo dnf install -y ShellCheck java-25-openjdk-headless unzip curl",
+        "gitleaks_<version>_linux_x64.tar.gz",
+        "osv-scanner_linux_amd64",
+    ):
+        assert f"`{named}`" in analysers, (named, analysers)
+    assert analysers.index("`sudo apt install") > analysers.index(
+        "by `uv tool install`"
+    ), (
+        "the pacman lines come first, as the prerequisite lines do",
+        analysers,
+    )
+    for prerequisite in (
+        "sudo apt install -y git python3 podman curl ca-certificates",
+        "sudo dnf install -y git python3 podman curl",
+        "sudo pacman -Syu --needed --noconfirm git python podman curl",
+    ):
+        assert prerequisite not in analysers, (prerequisite, analysers)
+        assert sum(prerequisite in line for line in lines) == 1, prerequisite

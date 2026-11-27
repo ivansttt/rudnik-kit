@@ -75,6 +75,8 @@ SYSTEMS = {
 ENV_NAME = re.compile(r"`([A-Z][A-Z0-9_]*_(?:TOKEN|KEY))`")
 HOME_FILE = re.compile(r"`~/([\w.][\w./-]*)`")
 LOGIN = "CLAUDE_CODE_OAUTH_TOKEN"  # the session's own Claude Code login (spec 123)
+# Spec 297: the staged config.toml says whose yes turned its metered seat on, so a session that finds it does not report a bug.
+OPTED = "# The owner gave this rehearsal the key: that is their yes to the seat, which the README keeps off until use = true.\n"
 # A value of a documented credential file this short (a mode, a flag) is no credential; redacting it would garble a transcript.
 SECRET_MIN = 4
 
@@ -294,7 +296,9 @@ def _opt_in(home: Path, readme: str) -> None:
     if named:
         config = home / ".config/rudnik/config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
-        text = "".join(f"[seats.{seat}]\nuse = true\n" for seat in dict.fromkeys(named))
+        text = OPTED + "".join(
+            f"[seats.{seat}]\nuse = true\n" for seat in dict.fromkeys(named)
+        )
         _ = config.write_text(text, encoding="utf-8")
         config.chmod(0o600)
 

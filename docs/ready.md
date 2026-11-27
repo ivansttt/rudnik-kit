@@ -41,19 +41,25 @@ run's number from 1, and commit it; the gate's privacy check reads it like every
 
 ## 4. Going public, when two passes stand
 
-1. Leave `.claude/` and this file out of the tree first (`git rm -r --cached .claude docs/ready.md` on the public
-   branch): the skills and agents are the private kit's copies (`.claude/kit-copies`), written for the owner's own
-   boxes and their projects, and the ready bar is the owner's.
-   `specs/`, `CLAUDE.md` and `AGENTS.md` ship: they are how the project builds itself.
-   Then make one root commit of the tree, authored by `ivansttt` at that account's GitHub no-reply
-   address, so no box name of the build history ships:
-   with `NOREPLY` set to that address (`<id>+ivansttt@users.noreply.github.com`, as GitHub's email
-   settings show it), `git checkout --orphan public && git commit -m "Rudnik" --author="ivansttt <$NOREPLY>"`.
-2. Run `tools/privacy.py --commits public` and `tools/privacy.py` on it, with your private list
-   in place. Both exit 0.
-3. The last read: a model of another family than the one that wrote most of the kit reads every
-   file of that commit with one question, does this identify a person, a machine, a network or a
-   private project? Fix what it finds in a new root commit and run step 2 again.
-4. Read the file list yourself: `git ls-tree -r --name-only public`.
-5. Push it as the new repository's `main` (`git push <new remote> public:main`) and make the
-   repository public.
+The public repository is the release repository, which `tools/release.py` writes (spec 199): one commit a
+release, authored by `ivansttt` at that account's GitHub no-reply address, its tree this repository's tree at a
+landing the gate passed, so no box name of the build history ships. The tree ships whole: `specs/`, `CLAUDE.md`,
+`AGENTS.md`, `.claude/agents/` and this file are how the project builds itself and how it is judged ready.
+The copies a building kit writes (`.claude/skills/`, `.claude/kit-copies`) are ignored and in no tree.
+Each release's parent is the release before it, so going public publishes every release, not the newest alone.
+
+1. Cut the release from main with your private list in place: `tools/release.py --words <list>`. It runs
+   `tools/privacy.py` on the release tree and `tools/privacy.py --commits` on the release commit, and refuses
+   on a hit.
+2. In a clone of the release repository, check every release with the same list:
+   `python3 tools/privacy.py --words <list> --commits main` reads each release commit, and for each tag of
+   `git tag -l 'v*'`, `git checkout -q <tag> && python3 tools/privacy.py --words <list>` reads its tree. Each exits 0.
+3. The last read: a model of another family than the one that wrote most of the kit reads every file of the
+   newest release's tag and every change of the releases before it (`git log -p main`) with one question,
+   does this identify a person, a machine, a network or a private project?
+4. Read the file lists yourself: `git log --stat main` and `git ls-tree -r --name-only v<version>` in that clone.
+5. A finding in step 2, 3 or 4 is not mended by the next release alone, since the releases before it still hold
+   it: fix it on main with the version raised, land it, delete the release repository and create it anew,
+   empty, and cut the release (on an empty release repository its commit is a root commit); then go back to
+   step 2.
+6. Make the release repository public. This repository stays private: its history names the boxes that built it.

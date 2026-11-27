@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2 — 27 Nov 2026
+
+- `rudnik push` in a clone finds its project by the clone's origin, on a box that holds more than one project.
+- The README says what `rudnik add` and `rudnik push` push to your `main`, that only the `plugins/analysers` plug-in runs the
+  analysers, and how to get them on Ubuntu and Fedora as well as Arch; Developing names Ubuntu's `python3-venv`.
+- The suite passes on a host with SELinux on, such as a stock Fedora.
+- The ready bar's last step goes public by the release repository, which ships the tree whole.
+
 ## 0.2.1 — 25 Nov 2026
 
 - Fix: on a busy box two git processes raced on a project's shared clone, and a feature was charged a build turn it never had;

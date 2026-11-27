@@ -1,0 +1,1 @@
+rudnik +14 rudnik push reads the clone's origin NUL-separated, so a newline in its url is the url's own

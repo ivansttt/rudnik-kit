@@ -3035,14 +3035,21 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
         host_mark,
     ]
 
-    for grep in (  # Spec 160: the docs say "they", see no private fleet, and the ready bar's §4 step 1 keeps it private.
+    for grep in (  # Spec 160: the docs say "they", see no private fleet, and no code names the ready bar's file.
         "-wiE 'his|him|he' -- docs",
         "-E 'owner.s flee[t]|private flee[t]|ruda[r]' -- docs",
         r"'ready\.md' -- tests rudnik tools justfile",
     ):
         assert not _git("grep", "-n", *shlex.split(grep), cwd=ROOT, code=1), grep
     ready = (ROOT / "docs" / "ready").with_suffix(".md").read_text(encoding="utf-8")
-    assert re.search(r"## 4\..*\n+1\. (.|\n )*?--cached [^`]*docs/ready\.md", ready)
+    # Spec 301: §4 goes public by the release repository, whose tree is this one whole (tools/release.py), so it leaves
+    # nothing out by hand; each release is a child of the last, so the checks read every release.
+    going = ready.split("## 4.", 1)[1]
+    assert "`tools/release.py --words <list>`" in going and "ships whole" in going, (
+        going
+    )
+    assert "every release" in going, going
+    assert "--cached" not in going and "--orphan" not in going, going
     checkout, tree = _checkout(tmp_path, marks)
     home = _host_home(tmp_path, host_mark, held)
     shadow = _shadow(tmp_path)
@@ -3915,11 +3922,14 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
             done.stderr,
         )
         # Spec 135: the owner gave the rehearsal DEEPSEEK_API_KEY, and that is the yes the README asks for: each guest
-        # finds its seat turned on in its config.toml, readable by the stranger alone, before any step runs.
+        # finds its seat turned on in its config.toml, readable by the stranger alone, before any step runs. Spec 297: the
+        # file's first line says that yes is the owner's, so the session does not take `use = true` there for a bug.
+        opted = "# The owner gave this rehearsal the key: that is their yes to the seat, which the README keeps off until use = true.\n"
         for s in sessions:
             config = cast(list[object] | None, s["config"])
             assert (
                 config
+                and str(config[0]).startswith(opted)
                 and tomllib.loads(str(config[0]))
                 == {"seats": {"deepseek": {"use": True}}}
                 and config[1] == 0o600

@@ -5,8 +5,12 @@ import sys
 from pathlib import Path
 
 from rudnik import cli, conf, gate, order, plan, plancheck, project, spec
+from rudnik.verbs import add
 from rudnik.verbs.plan import chosen
 
+ORIGIN = "remote.origin.url"
+# a repository's own config files, as --show-scope names them
+CLONE_SCOPES = {"local", "worktree"}
 HELD = "refs/rudnik/push"  # a commit pushed by hand, held in the kit's clone (spec 250)
 
 
@@ -96,10 +100,41 @@ def _land(name: str, here: Path, folder: Path) -> int:
     raise order.Busy(f"{name}: main moved under each of {order.ATTEMPTS} pushes")
 
 
+def _here(here: Path) -> list[str]:
+    """The held project the clone here pushes to, by its origin url's name, when the box holds more than one; else none."""
+    held = project.projects()
+    try:
+        found = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(here),
+                "config",
+                "-z",
+                "--show-scope",
+                "--get-all",
+                ORIGIN,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=project.GIT_TIMEOUT_SECONDS,
+        ).stdout.split("\0")
+        # -z: each scope and url ends in a NUL, so a newline or tab in a url is the url's own;
+        # the clone's own files, with what they include; an origin from global, system or env config is no clone's
+        scoped = zip(found[0:-1:2], found[1::2], strict=True)
+        urls = [url for scope, url in scoped if scope in CLONE_SCOPES]
+        name = add._name(urls[-1]) if urls and len(held) > 1 else ""  # pyright: ignore[reportPrivateUsage]
+    # no git, a stalled one (no traceback past _commit's handler), an origin that ends in no name: no such clone
+    except (OSError, subprocess.TimeoutExpired, cli.Refused):
+        return []
+    return [name] if name in held else []
+
+
 def main(args: list[str]) -> int:
     names = [arg for arg in args if not arg.endswith(".md")]
     if len(names) == len(args):
-        return _commit(chosen("push", names), Path.cwd())
+        return _commit(chosen("push", names or _here(Path.cwd())), Path.cwd())
     if args[: len(names)] != names:
         raise cli.Refused("push takes [project] <file.md>...: the project first")
     name, paths = chosen("push", names), [Path(arg) for arg in args[len(names) :]]

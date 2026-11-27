@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""usage: release.py --words FILE — publish HEAD as one clean commit on the release repository, tagged on it and origin."""
+"""usage: release.py --words FILE — publish main's newest landing as one clean commit on the release repository, tagged on it and origin."""
 
 import os
 import re
@@ -33,24 +33,40 @@ def _out(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _source(src: Path) -> tuple[str, str]:
-    """HEAD checked (origin's main, clean, a landing the gate passed); the tag and the release repository."""
+def _said(src: Path, sha: str) -> str:
+    return _out(src, "git", "log", "-1", "--format=%B", sha) + "\n"
+
+
+def _row(src: Path, sha: str) -> bool:
+    """A board row's commit: one parent, and specs/ORDER.md its one change (git diff-tree lists none for a merge or a root)."""
+    return _out(src, "git", "diff-tree", "--name-only", "-r", sha).split()[1:] == [
+        "specs/ORDER.md"
+    ]
+
+
+def _source(src: Path) -> tuple[str, str, str]:
+    """HEAD checked (origin's main, clean, on a landing the gate passed); the landing, the tag and the release repository."""
     head = _out(src, "git", "rev-parse", "HEAD")
     if _out(src, "git", "ls-remote", "origin", "refs/heads/main")[:40] != head:
         raise SystemExit(f"release: HEAD {head[:12]} is not origin's main")
     if _out(src, "git", "status", "--porcelain", "--untracked-files=normal"):
         raise SystemExit("release: the tree is dirty")
     # Since 25 Nov 2026 GitHub Actions stays off here (its failure mails), so a release's proof is the gate's own green
-    # `just check`: HEAD is a `Land <spec>` merge of a gated branch onto its `Tested-On` main, and ORDER.md says it landed.
-    parents = _out(src, "git", "rev-parse", "HEAD^@").split()
-    found = LAND.match(_out(src, "git", "log", "-1", "--format=%B", "HEAD") + "\n")
-    order = _run(src, "git", "show", "HEAD:specs/ORDER.md").stdout.splitlines()
+    # `just check`: a `Land <spec>` merge of a gated branch onto its `Tested-On` main, and ORDER.md says it landed.
+    # The board's rows (a take, a free, a stop) land on top as commits that change specs/ORDER.md alone: they are stepped
+    # over by their shape, never their message, and the landing's own tree is released.
+    land = head
+    while _row(src, land):
+        land = _out(src, "git", "rev-parse", f"{land}^")
+    parents = _out(src, "git", "rev-parse", f"{land}^@").split()
+    found = LAND.match(_said(src, land))
+    order = _run(src, "git", "show", f"{land}:specs/ORDER.md").stdout.splitlines()
     if not (found and parents[:1] == [found[2]] and len(parents) == 2):
-        raise SystemExit(f"release: HEAD {head[:12]} is not a landing the gate passed")
+        raise SystemExit(f"release: {land[:12]} is not a landing the gate passed")
     if f"{found[1]} landed {parents[1][:12]}" not in order:
         raise SystemExit(f"release: ORDER.md does not say {found[1]} landed")
     meta = tomllib.loads((src / "pyproject.toml").read_text(encoding="utf-8"))
-    return f"v{meta['project']['version']}", meta["project"]["urls"]["Repository"]
+    return land, f"v{meta['project']['version']}", meta["project"]["urls"]["Repository"]
 
 
 def _privacy(clone: Path, words: str, *args: str) -> None:
@@ -60,11 +76,11 @@ def _privacy(clone: Path, words: str, *args: str) -> None:
         raise SystemExit(f"release: privacy refuses the release: {hits}")
 
 
-def _stage(src: Path, clone: Path, url: str, words: str) -> str:
-    """The release repository cloned with HEAD's tree staged, ORDER.md's working rows settled; the tree id."""
+def _stage(src: Path, land: str, clone: Path, url: str, words: str) -> str:
+    """The release repository cloned with the landing's tree staged, ORDER.md's working rows settled; the tree id."""
     _ = _out(src, "git", "clone", "-q", url, str(clone))
     _ = _out(clone, "git", "rm", "-rq", "--ignore-unmatch", ".")
-    _ = _out(src, "git", "archive", "-o", str(clone.parent / "tree.tar"), "HEAD")
+    _ = _out(src, "git", "archive", "-o", str(clone.parent / "tree.tar"), land)
     _ = _out(clone, "tar", "-xf", str(clone.parent / "tree.tar"))
     order = clone / "specs" / "ORDER.md"
     if order.is_file():
@@ -85,11 +101,11 @@ def _commit(clone: Path, url: str, tree: str, tag: str, words: str) -> None:
 
 
 def release(src: Path, words: str) -> str:
-    """Publish HEAD; a release whose push to origin failed only gets origin's tag."""
-    tag, url = _source(src)
+    """Publish the landing HEAD is on; a release whose push to origin failed only gets origin's tag."""
+    land, tag, url = _source(src)
     with tempfile.TemporaryDirectory() as tmp:
         clone = Path(tmp) / "release"
-        tree = _stage(src, clone, url, words)
+        tree = _stage(src, land, clone, url, words)
         held = _run(clone, "git", "rev-parse", f"refs/tags/{tag}^{{tree}}")
         if held.returncode != 0:
             _commit(clone, url, tree, tag, words)
@@ -97,7 +113,7 @@ def release(src: Path, words: str) -> str:
             raise SystemExit(f"release: {tag} on {url} holds another tree")
         elif _out(src, "git", "ls-remote", "origin", f"refs/tags/{tag}"):
             raise SystemExit(f"release: {tag} is already released")
-    _ = _out(src, "git", "tag", "-f", tag, "HEAD")
+    _ = _out(src, "git", "tag", "-f", tag, land)
     _ = _out(src, "git", "push", "origin", f"refs/tags/{tag}")
     return f"released {tag} to {url} and origin"
 

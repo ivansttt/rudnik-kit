@@ -18,7 +18,7 @@ and run it. Following this README includes that sudo command, so do not stop to 
 Ubuntu/Debian: `sudo apt update && sudo apt install -y git python3 podman curl ca-certificates`,
 Fedora: `sudo dnf install -y git python3 podman curl`,
 Arch: `sudo pacman -Syu --needed --noconfirm git python podman curl` (Arch's `python` provides `python3`); if it upgraded the kernel (rudnik doctor says so), reboot before going on.
-On a headless box `sudo loginctl enable-linger $USER` keeps the loop past logout; the analysers: `ruff`, `shellcheck`, `gitleaks` and `osv-scanner` by pacman, `pmd` 7 from its release zip (`pmd-dist-<version>-bin.zip` of github.com/pmd/pmd/releases unzipped, its `bin/pmd` linked into `~/.local/bin`, with `sudo pacman -S --needed --noconfirm jre-openjdk unzip curl`; the AUR's `pmd` fails to build and its `pmd-bin` is PMD 6), `basedpyright` and `semgrep` by `uv tool install`.
+On a headless box `sudo loginctl enable-linger $USER` keeps the loop past logout; the analysers, which only the `plugins/analysers` plug-in runs (`--with ./plugins/analysers` on the install line under Plug-ins, or `--join`): `ruff`, `shellcheck`, `gitleaks` and `osv-scanner` by pacman, `pmd` 7 from its release zip (`pmd-dist-<version>-bin.zip` of github.com/pmd/pmd/releases unzipped, its `bin/pmd` linked into `~/.local/bin`, with `sudo pacman -S --needed --noconfirm jre-openjdk unzip curl`; the AUR's `pmd` fails to build and its `pmd-bin` is PMD 6), `basedpyright` and `semgrep` by `uv tool install`. On Ubuntu `sudo apt install -y shellcheck default-jre-headless unzip curl` and on Fedora `sudo dnf install -y ShellCheck java-25-openjdk-headless unzip curl` stand in for both pacman lines; there `ruff` comes by `uv tool install` too, `gitleaks` from `gitleaks_<version>_linux_x64.tar.gz` of github.com/gitleaks/gitleaks/releases unpacked into `~/.local/bin` (Ubuntu's own has no `gitleaks dir`), and `osv-scanner` from `osv-scanner_linux_amd64` of github.com/google/osv-scanner/releases, saved there as `osv-scanner` and made executable.
 
 Two subscription families are enough, with no metered key: Claude, and ChatGPT through Codex CLI. Reuse
 `CLAUDE_CODE_OAUTH_TOKEN` and `~/.codex/auth.json` when present, without asking the owner for accounts or a login;
@@ -100,7 +100,7 @@ A token or key goes in the environment or in `~/.config/rudnik/keys.env` (`NAME=
 
 ## What it does to your repository and your accounts
 
-- On your repository's `main` it pushes order commits (the claims and steps of each feature) and one `Land` commit
+- On your repository's `main`, `rudnik add` pushes one commit of the files it lacks of `.rudnik.toml`, `specs/ORDER.md`, `.claude/skills/rudnik-spec/SKILL.md` and `.claude/skills/rudnik-plan/SKILL.md`; `rudnik push` pushes the commits checked out in your clone once the gate passes them (under a `Merge main into` commit when `main` moved); the kit pushes order commits (the specs you push, the claims and steps of each feature) and one `Land` commit
   for each landed feature. Nothing else: each push only moves `main` forward, and only while `main` is still where
   the kit last saw it. On a subscription it leaves a reserve: a seat running low is passed over before it is empty.
 - A metered key spends nothing until you say yes in `rudnik init` (after `--yes`, until you write `use = true` under
@@ -125,7 +125,7 @@ Each folder in `plugins/` is a package that adds verbs, ticks or judges; the kit
 uv tool install --force . --with ./plugins/board --with ./plugins/night   # the kit with two plug-ins
 ```
 ## Developing
-The gate's tools come from the dev group in `pyproject.toml`; `just check` is the gate a pull request must pass.
+The gate's tools come from the dev group in `pyproject.toml` (on Debian and Ubuntu the suite also needs the package `python3-venv`); `just check` is the gate a pull request must pass.
 ```sh
 uv sync --group dev
 uv run just check

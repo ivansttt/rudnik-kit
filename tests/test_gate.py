@@ -853,6 +853,8 @@ def test_a_runner_s_wait_stands_only_when_its_check_gave_that_wait(
             encoding="utf-8",
         )
         monkeypatch.delitem(sys.modules, module, raising=False)
+        # A finder caches its folder's listing by the folder's mtime, which four writes in one clock tick leave unchanged.
+        importlib.invalidate_caches()
         monkeypatch.setattr(gate, "check", lambda *_, gave=gave: gave)
         entry = EntryPoint(name, module, cli.PLUGIN_RUNNERS)
         line = gate._run_by(entry, f, "main-sha", "merge-sha", tmp_path)  # pyright: ignore[reportPrivateUsage]

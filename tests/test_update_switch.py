@@ -324,6 +324,15 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
 
+NEXT = """## 0.2.2 — 27 Nov 2026
+
+- `rudnik push` in a clone finds its project by the clone's origin, on a box that holds more than one project.
+- The README says what `rudnik add` and `rudnik push` push to your `main`, that only the `plugins/analysers` plug-in runs the
+  analysers, and how to get them on Ubuntu and Fedora as well as Arch; Developing names Ubuntu's `python3-venv`.
+- The suite passes on a host with SELinux on, such as a stock Fedora.
+- The ready bar's last step goes public by the release repository, which ships the tree whole.
+"""
+
 PATCH = """## 0.2.1 — 25 Nov 2026
 
 - Fix: on a busy box two git processes raced on a project's shared clone, and a feature was charged a build turn it never had;
@@ -372,7 +381,8 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
 ) -> None:
     """Spec 293: the kit's pyproject.toml says 0.2.0, CHANGELOG.md opens on its section above 0.1.0's unchanged one, the
     update plug-in installed as `uv tool install --with plugins/update` would reads the nine bullets' lines for v0.2.0, and
-    tools/privacy.py passes CHANGELOG.md. Spec 295: the kit says 0.2.1, whose section opens CHANGELOG.md above 0.2.0's unchanged one."""
+    tools/privacy.py passes CHANGELOG.md. Spec 295: the kit says 0.2.1, whose section opens CHANGELOG.md above 0.2.0's unchanged one.
+    Spec 304: the kit says 0.2.2, whose section opens CHANGELOG.md above 0.2.1's unchanged one."""
     version = subprocess.run(
         [
             sys.executable,
@@ -385,16 +395,19 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.2.1\n", version
+    assert version == "0.2.2\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.2.1 — 25 Nov 2026", changelog
-    assert changelog == "# Changelog\n\n" + PATCH + "\n" + RELEASE + "\n" + FIRST, (
+    assert changelog.splitlines()[2] == "## 0.2.2 — 27 Nov 2026", changelog
+    assert (
         changelog
-    )
+        == "# Changelog\n\n" + NEXT + "\n" + PATCH + "\n" + RELEASE + "\n" + FIRST
+    ), changelog
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    nexts = [line for line in NEXT.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.2.2") == nexts
     patch = [line for line in PATCH.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.2.1") == patch
     notes: list[str] = update._notes(Path("."), "v0.2.0")

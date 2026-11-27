@@ -4,6 +4,7 @@ needs another number states it in its justfile's check recipe. No plugin: a hook
 
 import os
 import sysconfig
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,17 @@ os.environ["RUDNIK_PLUGINS_SKIP"] = os.pathsep.join(
 )
 
 BOUND = float(os.environ.get("FLEET_UNIT_SECONDS", "60"))
+REAL = Path(__file__).resolve().parent / "real"
+
+
+@pytest.fixture(autouse=True)
+def _no_host_selinux(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A walk's box has SELinux off unless the walk turns it on (test_sandbox's stand-in): on a host where it is on, mounts
+    would label each walk's folders with the host's chcon, which a walk's own PATH lacks. tests/real labels for real."""
+    if REAL not in Path(request.node.path).resolve().parents:
+        monkeypatch.setattr("rudnik.mounts.SELINUX_FS", Path(os.devnull) / "selinux")
 
 
 @pytest.hookimpl(hookwrapper=True)

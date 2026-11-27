@@ -1,5 +1,5 @@
 """The release (spec 199): one clean commit on the release repository and `v<version>` on both remotes; its proof (spec 295) is
-the gate's own landing, `Land <spec>`, not a GitHub check run.
+the gate's own landing, `Land <spec>`, not a GitHub check run; the board's rows on top of it are stepped over (spec 296).
 
 Every private string is joined from parts, so this file passes tools/privacy.py.
 """
@@ -171,7 +171,14 @@ def test_a_release_is_one_clean_commit_on_the_release_repository_and_a_tag_on_bo
         ), sha
 
     # 2. 0.1.1 with origin refusing every push: the release repository gets it, origin is named; the rerun only tags origin.
+    # Spec 296: two board rows on top of its landing, each a commit of ORDER.md alone, are stepped over: the landing is released.
     _bump(env, src, "0.1.1", base)
+    bumped = _git(env, src, "rev-parse", "HEAD")
+    for row, said in ((f"014-d {box} building", "takes"), ("014-d ready", "frees")):
+        rows = (src / "specs" / "ORDER.md").read_text(encoding="utf-8")
+        (src / "specs" / "ORDER.md").write_text(rows + row + "\n", encoding="utf-8")
+        _git(env, src, "commit", "-q", "-am", f"{box} {said} a spec")
+    _git(env, src, "push", "-q", "origin", "main")
     hook = origin / "hooks" / "pre-receive"
     hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
@@ -184,25 +191,32 @@ def test_a_release_is_one_clean_commit_on_the_release_repository_and_a_tag_on_bo
         == f"{first}|rudnik 0.1.1"
     )
     assert "v0.1.1" not in _git(env, origin, "tag").split()
+    assert "014-d" not in _git(env, release, "show", f"{second}:specs/ORDER.md")
     hook.unlink()
     code, out = _release(env, src, words)
     assert code == 0, out
     assert _git(env, release, "rev-list", "main").split() == [second, first]
-    assert _git(env, origin, "rev-parse", "v0.1.1^{commit}") == _git(
-        env, src, "rev-parse", "HEAD"
-    )
+    assert _git(env, origin, "rev-parse", "v0.1.1^{commit}") == bumped
 
     # 3. The same version again is refused, naming the tag; 6. the release repository is unchanged.
     _refused(env, src, words, release, "v0.1.1")
 
-    # 4. A HEAD the gate did not land is refused, naming it: a commit pushed by hand, a `Land` whose ORDER.md lacks its row,
-    # a `Land` whose Tested-On is not its first parent.
+    # 4. A HEAD the gate did not land is refused, naming it: a commit pushed by hand (one that writes ORDER.md as well is no
+    # board row, and a board row on top of it is stepped over only to it), a `Land` whose ORDER.md lacks its row, a `Land`
+    # whose Tested-On is not its first parent.
     _bump(env, src, "0.1.2", base)
     (src / "hand.md").write_text("# by hand\n", encoding="utf-8")
-    _git(env, src, "add", "hand.md")
+    rows = (src / "specs" / "ORDER.md").read_text(encoding="utf-8")
+    (src / "specs" / "ORDER.md").write_text(rows + "015-e ready\n", encoding="utf-8")
+    _git(env, src, "add", "hand.md", "specs/ORDER.md")
     _git(env, src, "commit", "-q", "-m", "Land 010-hand")
+    hand = _git(env, src, "rev-parse", "HEAD")
+    (src / "specs" / "ORDER.md").write_text(
+        rows + f"015-e {box} building\n", encoding="utf-8"
+    )
+    _git(env, src, "commit", "-q", "-am", f"{box} takes a spec")
     _git(env, src, "push", "-q", "origin", "main")
-    _refused(env, src, words, release, "not a landing the gate passed")
+    _refused(env, src, words, release, "not a landing the gate passed", hand[:12])
     _ = _land(env, src, "011-rowless", row=False)
     _refused(env, src, words, release, "ORDER.md", "011-rowless")
     (src / "hand.md").write_text("# by hand again\n", encoding="utf-8")
