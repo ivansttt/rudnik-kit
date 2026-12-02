@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from http.client import HTTPException
 
-from rudnik import conf
+from rudnik import conf, detect
 
 KIND = "url"
 NAME = "local"
@@ -34,6 +34,8 @@ ROW: conf.Table = {
 # Where ollama listens unless OLLAMA_HOST, its own variable, says otherwise.
 OLLAMA = "127.0.0.1:11434"
 FIND_SECONDS = 2.0
+# What a held model takes beyond its size in /api/tags (spec 378): the HP rehearsal's 8.4 GB 14b held 12.5 GB resident.
+HELD_GB = 5
 SAID_BYTES = 2000
 # A process's own proxy variables never carry a call to a server on this box.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -113,3 +115,38 @@ def find() -> conf.Table:
         name for name in ids if isinstance(name, str) and name and "embed" not in name
     ]
     return {NAME: {"url": base, "model": models[0]}} if models else {}
+
+
+def held_gb(row: conf.Table) -> int:
+    """The GB the row's model and verifier hold on its server (spec 378): each listed one's size rounded up, plus HELD_GB; 0 unread."""
+    base = url(row).removesuffix("/v1")
+    names = {row.get(key) for key in ("model", "verifier")} - {None, ""}
+    if not base or not names:
+        return 0
+    try:
+        with _OPENER.open(f"{base}/api/tags", timeout=FIND_SECONDS) as answer:
+            listed = json.load(answer)["models"]
+        sizes = {item["name"]: item.get("size") for item in listed}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, HTTPException):
+        return 0
+    held = [sizes.get(name) for name in names]
+    return sum(
+        -(-size // detect.BYTES_PER_GB) + HELD_GB
+        for size in held
+        if isinstance(size, int) and not isinstance(size, bool)
+    )
+
+
+def short(row: conf.Table) -> str:
+    """Why the models a url seat in use holds leave the box under detect.LEAST_GB (spec 378); "" when they do not."""
+    if not asks(row) or row.get("use") is False:
+        return ""
+    machine = conf.found().get("machine")
+    ram = machine.get("ram_gb") if conf.is_table(machine) else None
+    held = held_gb(row)
+    if not isinstance(ram, int) or ram - held >= detect.LEAST_GB:
+        return ""
+    return (
+        f"its models hold {held} GB of the box's {ram} GB, leaving under {detect.LEAST_GB} GB for builds:"
+        " name a smaller model or verifier in [seats.local] in config.toml, or set use = false there"
+    )

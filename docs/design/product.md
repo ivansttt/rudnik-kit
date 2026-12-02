@@ -206,7 +206,9 @@ among the branch's authors is no reviewer.
 
 The slot column shows the hardware bound; one build seat caps it at 2. One gate runs at a time on a
 box: an earlier kit learned that gates sharing cores run each other out of their clocks. A build
-round has 30 minutes and a gate 60. Free disk under 20 GB fails `doctor`. The GPU is recorded for
+round has 30 minutes and a gate 60. Free disk under 20 GB fails `doctor`. With a local seat, `M` is
+the memory left once its model and its verifier are held (each its size in ollama's `/api/tags`,
+rounded up, plus 5 GB), and a box left under 6 GB fails `doctor`. The GPU is recorded for
 the v2 plug-in and not used by the core. Every number is a line in `found.toml` that the user can
 override in `config.toml`.
 

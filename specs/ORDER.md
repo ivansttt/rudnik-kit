@@ -1,4 +1,4 @@
-next 376
+next 379
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -370,3 +370,7 @@ next 376
 373-rudnik-makes-the-boards-cert-from-a-company-ca-and-the-readme-gives-three-ways-in landed ebc328ea47de
 374-373-review-left landed c93ac6d1fc37
 375-release-0-4-0 landed c8ea4fe1cfed
+376-an-off-seat-leaves-its-shared-cli-to-the-seats-that-are-on landed cd2470dedc3f
+377-the-tree-names-no-trial-word-so-a-box-proves-the-next-release landed b0f4ca16b7f6
+378-init-keeps-the-local-models-memory-out-of-the-build-limits landed 738a24538f26
+379-release-0-4-1 landed 6c72b276bed2

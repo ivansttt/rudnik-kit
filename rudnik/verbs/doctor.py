@@ -19,6 +19,7 @@ from rudnik import (
     conf,
     creds,
     image,
+    local,
     project,
     quota,
     reach,
@@ -313,6 +314,9 @@ def _seat(name: str, row: conf.Table, held: Pause | None) -> Proof:
     """One call through the door, unless the seat may not be called; not set up (switched off too) outranks a saved pause (spec 143, 177)."""
     if row.get("state") == "needs":  # routing skips it: a fact, not a miss (spec 177)
         return True, f"not set up, routing skips it: {row.get('need')}"
+    # Held models that overcommit the box outrank a saved pause, which ends while they stay (spec 378).
+    if short := local.short(row):
+        return False, short
     if held is not None:
         return True, f"paused until {route.utc_at(held[0])} ({held[1]})"
     if row.get("state") != "ready":

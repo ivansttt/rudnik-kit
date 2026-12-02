@@ -3,8 +3,8 @@
 ## What
 v0.3.0 was cut on 823a8af4 (2 Dec 2026). Since then main landed Cursor's CLI as two seats (369), a release on its own
 (371) and the board on a company network (372, 373, 374), with pyproject.toml still at `0.3.0`. So spec 371's timer says
-`release: v0.3.0 is out`, `rudnik update` on a box offers nothing, and a pilot who clones the README's release gets a board
-that listens on 127.0.0.1 only. The pilot rehearsal (2 Dec 2026, a fresh Arch VM, rudnik-core main 89172eaf) ran 372 and 373
+`release: v0.3.0 is out`, `rudnik update` on a box offers nothing, and a newcomer who clones the README's release gets a board
+that listens on 127.0.0.1 only. The rehearsal (2 Dec 2026, a fresh Arch VM, rudnik-core main 89172eaf) ran 372 and 373
 by hand from main. With a CA made for the test (`ca_cert`, `ca_key`), the board made a leaf for `board.corp.test` and
 `192.0.2.7`. A client that trusted only the CA got 303 to `/login`, logged in with the `--pair` code, then got 200.
 `rudnik doctor` said `ok board.corp.test until 2028-01-03`. With the board stopped, doctor gave a MISS naming

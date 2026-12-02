@@ -17,6 +17,7 @@ GPU_SECONDS = 5
 RUNTIME_SECONDS = 10
 KIB_PER_GB = 1024 * 1024
 BYTES_PER_GB = 1024 * 1024 * 1024
+LEAST_GB = 6  # the floors of limits (spec 378): the box, a gate, a build, 2 GB each
 GATE_MINUTES = 60
 BUILD_MINUTES = 30
 KERNEL_WORD = 2  # "Linux version <kernel> ..."
@@ -187,13 +188,12 @@ def _clamp(number: int, low: int, high: int) -> int:
     return max(low, min(number, high))
 
 
-def limits(found: Table, build_seats: int = 1) -> Table:
-    """The slots and the gate's and a build's memory, cores and minutes for a machine of found's cores and ram_gb."""
+def limits(found: Table, build_seats: int = 1, kept_gb: int = 0) -> Table:
+    """The slots and the gate's and a build's memory, cores and minutes for a machine of found's cores and ram_gb, less kept_gb (spec 378)."""
     cores, ram = found["cores"], found["ram_gb"]
     if not isinstance(cores, int) or not isinstance(ram, int):
-        raise TypeError(
-            f"limits needs whole cores and ram_gb, got {cores!r} and {ram!r}"
-        )
+        raise TypeError(f"limits needs whole cores, ram_gb: {cores!r}, {ram!r}")
+    ram -= kept_gb
     slots = max(1, min(cores // 4, (ram - 4) // 8, 2 * build_seats))
     gate_mem = _clamp(ram // 4, 2, 16)
     return {

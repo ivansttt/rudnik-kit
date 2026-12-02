@@ -11,7 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "privacy.py"
 
-# The five entries of the spec's grep and the older kit's name (spec 370), each a pattern that never matches its own text.
+# The five entries of the spec's grep, the older kit's name (spec 370) and the release's trial word (spec 377), each a pattern
+# that never matches its own text.
 PRIVATE = (
     "okn[o]-",
     "[Š]ef",
@@ -19,6 +20,7 @@ PRIVATE = (
     "fleet.s sea[t]",
     "private flee[t]",
     "fleet-ki[t]",
+    "p[i]lot",
 )
 
 # The folder the walk reads, opened at collection: the gate's load record of a unit names what its process opened, and one

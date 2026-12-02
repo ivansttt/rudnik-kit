@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 — 2 Dec 2026
+
+- A box proves the next release: the tree names no word its own privacy test refuses, so `rudnik update` no longer
+  rejects every release cut after 0.4.0, and a box on 0.4.0 takes this one through `rudnik update`.
+- `rudnik init` counts a local model's memory out of the build limits, so builds and the gate fit beside the model on a
+  32 GB box.
+- A seat turned off with `use = false` leaves its CLI to the other seats that run through it.
+
 ## 0.4.0 — 2 Dec 2026
 
 - The board serves https on a company network behind a login: `[board] listen` adds an https listener beside the

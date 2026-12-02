@@ -22,10 +22,13 @@ def _found_table(here: dict[str, conf.Table]) -> conf.Table:
         seat["state"] == seats.READY and seat["writes"] is True
         for seat in here.values()
     )
+    # A local seat's models stay in memory beside the builds (spec 378), as routing sees the seat.
+    seat = _as_set({"seats": here}).get(local.NAME, {})
+    kept = 0 if seat.get("use") is False else local.held_gb(seat)
     return {
         "box": machine["box"],
         "machine": machine,
-        "limits": detect.limits(machine, writers),
+        "limits": detect.limits(machine, writers, kept),
         "seats": here,
     }
 

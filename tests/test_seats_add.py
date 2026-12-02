@@ -29,7 +29,7 @@ for path in (HERE, ROOT):
 
 import kit
 
-from rudnik import call, cli, conf, creds, loop, probe, quota, role, seats
+from rudnik import call, cli, conf, creds, image, loop, probe, quota, role, seats
 
 FIRST_TOKEN = "kit-claude-first-token"
 SECOND_TOKEN = "kit-claude-second-token"
@@ -372,7 +372,8 @@ def test_a_seat_config_toml_switches_off_is_never_run_or_read(
             ("box", box),
         )
 
-    # Claude off: its token's name is never looked up and `claude` never runs; DeepSeek is found ready from keys.env.
+    # Claude off: its token's name is never looked up and `claude` runs only `--version`, for DeepSeek, which is on and
+    # runs through it (spec 376); DeepSeek is found ready from keys.env.
     conf.write_atomic(
         conf.mine_path(),
         'sandbox = "none"\n\n[seats.codex]\nuse = false\n\n[seats.claude]\nuse = false\n'
@@ -380,7 +381,10 @@ def test_a_seat_config_toml_switches_off_is_never_run_or_read(
     )
     seen = claude_walk()
     for name, (runs_made, heard, said) in seen.items():
-        assert (runs_made, heard.count(CLAUDE_VAR)) == ([], 0), (
+        assert (set(runs_made) - {"--version"}, heard.count(CLAUDE_VAR)) == (
+            set(),
+            0,
+        ), (
             name,
             runs_made,
             heard,
@@ -389,8 +393,23 @@ def test_a_seat_config_toml_switches_off_is_never_run_or_read(
     record = _found("claude")
     assert (record["state"], record["need"]) == ("needs", OFF), record
     assert _found("deepseek")["state"] == "ready", _found("deepseek")
+    found = seats.found()
+    assert (found["claude"].version, found["deepseek"].version) == (
+        seats.UNKNOWN_VERSION,
+        "2.1.37",
+    ), found
+    assert (
+        "RUN npm install -g @anthropic-ai/claude-code@2.1.37\n"
+        in image.containerfile(found)
+    )
+    assert (
+        "--version" in seen["init"][0] and "printed no version" not in seen["doctor"][2]
+    ), seen
     refused_off(got[-1])
-    assert (ran(claude_runs), seen_by.count(CLAUDE_VAR)) == ([], 0)
+    assert (set(ran(claude_runs)) - {"--version"}, seen_by.count(CLAUDE_VAR)) == (
+        set(),
+        0,
+    )
     # Neither a direct seats.secret nor a box entered past the door gives an off seat's token.
     assert (tokens[-1], carried[-1].get(CLAUDE_VAR)) == ("", None), (
         tokens,

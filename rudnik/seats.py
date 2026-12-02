@@ -390,11 +390,9 @@ def found(
 ) -> dict[str, Seat]:
     """{name: seat} for every vendor whose binary or key is here; env alone gives PATH, HOME and every variable."""
     keys = functools.cache(_read_keys)
-    rows = typed(endpoints)
-    # No seat runs an off seat's CLI, even one that runs through it (DeepSeek's key through `claude`; spec 143).
-    shut = {row.binary for row in rows.values() if row.off}
+    # An off seat's version is never read; a seat that is on reads its CLI's, one an off seat shares too (spec 376).
     return {
         name: seat
-        for name, row in rows.items()
-        if (seat := _seat(name, row, env, keys, versions and row.binary not in shut))
+        for name, row in typed(endpoints).items()
+        if (seat := _seat(name, row, env, keys, versions and not row.off))
     }
