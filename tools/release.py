@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""usage: release.py --words FILE — publish main's newest landing as one clean commit on the release repository, tagged on it and origin."""
+"""usage: release.py --words FILE [--if-new] — publish main's newest landing as one clean commit on the release repository, tagged on it and origin."""
 
 import os
 import re
@@ -119,10 +119,19 @@ def release(src: Path, words: str) -> str:
 
 
 def main(argv: list[str]) -> int:
+    new = "--if-new" in argv[:1] + argv[2:]  # after the two words or before them
+    if new:
+        argv = argv[:2] if argv[2:] == ["--if-new"] else argv[1:]
     if len(argv) != 2 or argv[0] != "--words" or not argv[1]:
-        print("usage: release.py --words FILE", file=sys.stderr)
+        print("usage: release.py --words FILE [--if-new]", file=sys.stderr)
         return 2
     src = Path(_out(Path.cwd(), "git", "rev-parse", "--show-toplevel"))
+    if new:  # spec 371: the owner's timer; a version whose tag is on origin is out, and nothing is cloned
+        meta = tomllib.loads(_out(src, "git", "show", "HEAD:pyproject.toml"))
+        tag = f"v{meta['project']['version']}"
+        if _out(src, "git", "ls-remote", "origin", f"refs/tags/{tag}"):
+            print(f"release: {tag} is out")
+            return 0
     print(release(src, str(Path(argv[1]).resolve())))
     return 0
 

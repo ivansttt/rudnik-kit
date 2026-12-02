@@ -1,9 +1,6 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rudnik board</title><meta name="rudnik-token" content="RUDNIK_TOKEN">
-<meta name="rudnik-vapid" content="RUDNIK_VAPID">
-<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1565c0">
-<style>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rudnik board</title><meta name="rudnik-token" content="RUDNIK_TOKEN"><meta name="rudnik-vapid" content="RUDNIK_VAPID">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><meta name="theme-color" content="#1565c0"><style>
   :root { --done: #2e7d32; --not-started: #78909c; --needs-you: #c62828; --waiting: #ef8f00; --working: #1565c0; --held: #6a1b9a; }
   body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; background: #fafafa; color: #222; }
   section, .box { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: .6rem .9rem; margin-bottom: 1rem; }
@@ -88,10 +85,7 @@ function project(p) {
 async function refresh() {
   try {
     const answer = await fetch("/board.json", { headers: tag ? { "If-None-Match": tag } : {} });
-    if (answer.status === 200) {
-      tag = answer.headers.get("ETag");
-      kept = await answer.json();
-    }
+    if (answer.status === 200) [tag, kept] = [answer.headers.get("ETag"), await answer.json()];
     // A 304 draws the kept snapshot again, so a paused seat's time left still counts down.
     if (kept) document.getElementById("board").replaceChildren(...kept.projects.map(project));
   } catch (err) {

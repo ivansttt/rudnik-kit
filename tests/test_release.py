@@ -319,3 +319,60 @@ def test_the_next_release_follows_main_when_the_release_repository_head_is_anoth
     second = _git(env, release, "rev-parse", "main")
     assert _git(env, release, "rev-list", "main").split() == [second, first]
     assert _git(env, release, "rev-parse", "v0.1.1^{commit}") == second
+
+
+def test_if_new_releases_a_new_version_once_and_then_says_it_is_out(
+    tmp_path: Path,
+) -> None:
+    # Spec 371: `--if-new` is what the owner's timer runs every 15 minutes; a tag already on origin is a quiet exit 0.
+    env, src, release, words = _world(tmp_path, "main", "")
+    _bump(env, src, "0.9.0", (src / "pyproject.toml").read_text(encoding="utf-8"))
+
+    def run(*args: str) -> tuple[int, str, str]:
+        done = subprocess.run(
+            [sys.executable, str(TOOL), *args],
+            cwd=src,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=50,
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    # A landing at 0.9.0 with no tag: released; the flag comes after the two words or before them.
+    code, out, err = run("--words", str(words), "--if-new")
+    assert code == 0, (out, err)
+    assert _git(env, release, "rev-parse", "--verify", "refs/tags/v0.9.0")
+    first = _git(env, release, "rev-parse", "main")
+
+    # The same HEAD again: its tag is on origin, so it is out and nothing moves.
+    code, out, err = run("--if-new", "--words", str(words))
+    assert code == 0, (out, err)
+    assert out.strip() == "release: v0.9.0 is out", (out, err)
+    assert _git(env, release, "rev-parse", "main") == first
+
+    # A HEAD that is not origin's main, its version untagged: refused as today.
+    text = (src / "pyproject.toml").read_text(encoding="utf-8")
+    (src / "pyproject.toml").write_text(
+        re.sub(r'(?m)^version = ".*"$', 'version = "0.9.1"', text), encoding="utf-8"
+    )
+    _git(env, src, "commit", "-q", "-am", "bump to 0.9.1, never pushed")
+    head = _git(env, src, "rev-parse", "HEAD")
+    code, out, err = run("--words", str(words), "--if-new")
+    assert code != 0, (out, err)
+    assert f"release: HEAD {head[:12]} is not origin's main" in out + err, (out, err)
+    assert _git(env, release, "rev-parse", "main") == first
+
+    # The ready bar's §4 gives the timer that runs it, and promises no time.
+    ready = (ROOT / "docs" / "ready").with_suffix(".md").read_text(encoding="utf-8")
+    going = ready.split("\n## 4.", 1)[1].split("\n## ", 1)[0]
+    for said in (
+        "--if-new",
+        "OnCalendar=*:0/15",
+        "WorkingDirectory=",
+        "rudnik-release.timer",
+    ):
+        assert said in going, said
+    promise = r"(?i)\bwithin\s+(\d+|a|an|one|two|fifteen|the next)\b|\bat most \d+ ?min"
+    assert re.search(promise, going) is None, re.search(promise, going)

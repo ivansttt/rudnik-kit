@@ -1,0 +1,47 @@
+# Cursor's CLI with a Cursor API key (spec 369): one key is two seats of two families, Claude's and GPT's, so a box with
+# Cursor alone builds with one and reviews with the other. The prompt on stdin runs it headless; `--trust` trusts the
+# sandbox's folder and `--sandbox disabled` leaves the boxing to the kit. `opus` and `gpt-5` are the names its own `opus`
+# and `gpt-5` commands take, moved by Cursor to new models, so both seats are unpinned. It reads no remaining usage, so
+# both are metered: off until a yes, then capped a day. `hosts` is its API; its metrics host (api3.cursor.sh) is left out.
+
+[cursor-claude]
+family = "anthropic"
+writes = true
+metered = true
+pinned = false
+command = ["cursor-agent", "-p", "--force", "--trust", "--sandbox", "disabled", "--model", "{model}"]
+install = "arch=$(dpkg --print-architecture | sed 's/amd64/x64/') && mkdir -p /opt/cursor-agent && curl -fsSL https://downloads.cursor.com/lab/{version}/linux/$arch/agent-cli-package.tar.gz | tar -xz -C /opt/cursor-agent --strip-components=1 && ln -s /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent"
+env = { CURSOR_API_KEY = "{key}" }
+hosts = ["api2.cursor.sh"]
+models = { build = "opus", review = "opus", plan = "opus" }
+session = { start = ["--new-session-id", "{id}"], resume = ["--resume", "{id}"] }
+throttle = '(?i)rate.?limit|\b429\b|resource_exhausted|overloaded|\b503\b'
+quota = '(?i)usage.?limit|usage_pricing_required|spend(ing)? limit|on-demand usage is off'
+logged_out = '(?i)authentication required|api key is invalid|invalid or expired|sign in required|unauthenticated|\b401\b'
+refused = '(?i)cannot use this model|model_blocked|bad_model_name|no longer supported|refused to'
+
+[cursor-claude.login]
+kind = "key"
+name = "CURSOR_API_KEY"
+make = "a User API Key from cursor.com/dashboard"
+
+[cursor-gpt]
+family = "openai"
+writes = true
+metered = true
+pinned = false
+command = ["cursor-agent", "-p", "--force", "--trust", "--sandbox", "disabled", "--model", "{model}"]
+install = "arch=$(dpkg --print-architecture | sed 's/amd64/x64/') && mkdir -p /opt/cursor-agent && curl -fsSL https://downloads.cursor.com/lab/{version}/linux/$arch/agent-cli-package.tar.gz | tar -xz -C /opt/cursor-agent --strip-components=1 && ln -s /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent"
+env = { CURSOR_API_KEY = "{key}" }
+hosts = ["api2.cursor.sh"]
+models = { build = "gpt-5", review = "gpt-5", plan = "gpt-5" }
+session = { start = ["--new-session-id", "{id}"], resume = ["--resume", "{id}"] }
+throttle = '(?i)rate.?limit|\b429\b|resource_exhausted|overloaded|\b503\b'
+quota = '(?i)usage.?limit|usage_pricing_required|spend(ing)? limit|on-demand usage is off'
+logged_out = '(?i)authentication required|api key is invalid|invalid or expired|sign in required|unauthenticated|\b401\b'
+refused = '(?i)cannot use this model|model_blocked|bad_model_name|no longer supported|refused to'
+
+[cursor-gpt.login]
+kind = "key"
+name = "CURSOR_API_KEY"
+make = "a User API Key from cursor.com/dashboard"

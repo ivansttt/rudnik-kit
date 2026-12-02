@@ -143,7 +143,22 @@ def pause(
     if until is None:
         until = now + PAUSE_FOR[state]
     record = {"until": until, "state": state, "why": said}
-    conf.write_atomic(_file(seat, "pause"), json.dumps(record))
+    running = pauses(now) if state == "login" else {}
+    for held in _one_login(seat) if state == "login" else [seat]:
+        if held == seat or running.get(held, (0.0, "", ""))[0] < until:
+            conf.write_atomic(_file(held, "pause"), json.dumps(record))
+
+
+def _one_login(seat: str) -> list[str]:
+    """seat, and every seat on its own login: one key, token or file is one account, out for all of them (spec 369)."""
+    rows = {
+        name: (row.login.kind, row.login.name, row.login.path)
+        for name, row in seats.typed().items()
+    }
+    mine = rows.get(seat)
+    if mine is None or not (mine[1] or mine[2]):
+        return [seat]
+    return sorted({seat} | {name for name, login in rows.items() if login == mine})
 
 
 def _load(path: Path) -> conf.Table:

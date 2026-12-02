@@ -118,7 +118,7 @@ def _one_login(seat: str) -> list[str]:
         return [seat]
     return sorted({seat} | {name for name, login in rows.items() if login == mine})
 ```
-Nothing else of quota.py changes (it goes from 338 lines to 354).
+Nothing else of quota.py changes (it goes from 338 lines to 353).
 
 rudnik/detect.py: `VERSION = re.compile(r"\d+(?:\.\d+)+")` becomes the two lines
 `# A build hash after the version is kept: Cursor names its downloads `2026.12.02-5c6ebdc` (spec 369).` /
@@ -133,7 +133,7 @@ tests/test_gemini_seat.py):
   ` Cursor reads out no usage left, so each of its two seats is metered.`
 
 ## Acceptance
-- [ ] A new walk `test_one_cursor_key_builds_with_one_family_and_reviews_with_the_other` in tests/test_cursor_seats.py, on
+- [x] A new walk `test_one_cursor_key_builds_with_one_family_and_reviews_with_the_other` in tests/test_cursor_seats.py, on
   tests/test_doctor.py's box (`_box(tmp, monkeypatch, f"CLAUDE_CODE_OAUTH_TOKEN={CLAUDE_TOKEN}\n")`, `_fake(tmp, "claude",
   *[OK] * ANSWERS)`, `_quiet`, `_doctor`, imported as `importlib.import_module("test_doctor")`), with `CURSOR_API_KEY`
   taken out of the environment. Its `cursor-agent` is tests/kit.py's `model` behind a shim in `tmp/bin` that prints
@@ -141,43 +141,47 @@ tests/test_gemini_seat.py):
   `${CURSOR_API_KEY-unset}` it saw (sh, mkdir and printf alone). The answers are `echo ok`, `echo ok`,
   `echo '{"findings": []}'` and one that prints `Error: Authentication required. Please run 'agent login' first, or set
   CURSOR_API_KEY environment variable.` on stderr and exits 1.
-- [ ] Same walk: with no key, `rudnik init --yes` lists neither `cursor-claude` nor `cursor-gpt` in found.toml's `[seats]`.
-- [ ] Same walk: with `CURSOR_API_KEY=kit-cursor-key` appended to keys.env (`seats.keys_path()`), `rudnik init --yes` lists
+- [x] Same walk: with no key, `rudnik init --yes` lists neither `cursor-claude` nor `cursor-gpt` in found.toml's `[seats]`.
+- [x] Same walk: with `CURSOR_API_KEY=kit-cursor-key` appended to keys.env (`seats.keys_path()`), `rudnik init --yes` lists
   both, each with `state == "ready"`, its family (`anthropic`, `openai`), `version == "2026.12.02-5c6ebdc"`,
   `metered is True`, `use is False` and `writes is True`; `image.containerfile(seats.found())` holds
   `https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/linux/$arch/agent-cli-package.tar.gz` exactly once.
-- [ ] Same walk: with `use = true` under `[seats.cursor-claude]` and `[seats.cursor-gpt]` in `conf.mine_path()`,
+- [x] Same walk: with `use = true` under `[seats.cursor-claude]` and `[seats.cursor-gpt]` in `conf.mine_path()`,
   `rudnik doctor`'s lines hold `ok seat-cursor-claude: opus answered`, `ok seat-cursor-gpt: gpt-5 answered` and
   `ok families: claude builds, cursor-gpt reviews`; its two cursor calls' arguments, sorted, are exactly `-p`, `--force`,
   `--trust`, `--sandbox`, `disabled`, `--model` and then `opus` for one and `gpt-5` for the other; both saw
   `CURSOR_API_KEY` `kit-cursor-key`.
-- [ ] Same walk: with `tree = conf.state_dir() / "tree"` and `box = creds.box(tree, "read", conf.state_dir() / "homes",
+- [x] Same walk: with `tree = conf.state_dir() / "tree"` and `box = creds.box(tree, "read", conf.state_dir() / "homes",
   "review")` (both folders made first; review.py's own box), `role.ask("review", "Review this diff. Answer one JSON
   object.", cwd=tree, authors=("anthropic",), check=review.check, box=box)` returns `state == "ok"`,
   `seat == "cursor-gpt"`, `family == "openai"`, `model == "gpt-5"` and `answer == {"findings": []}`; the same ask again
   (the logged-out answer) returns `state == "wait"`, `quota.paused(time.time())` holds both `cursor-claude` and
   `cursor-gpt` with a reason holding `put a User API Key from cursor.com/dashboard in`, and does not hold `claude`; both
   calls saw `CURSOR_API_KEY` `kit-cursor-key`.
-- [ ] Same walk, then, with `now = time.time()`: `quota.pause("cursor-claude", "quota", "usage limit reached", now,
+- [x] Same walk, then, with `now = time.time()`: `quota.pause("cursor-claude", "quota", "usage limit reached", now,
   until=now + 86400)` and then `quota.pause("cursor-gpt", "login", "authentication required", now)` leave
   `quota.pauses(now)["cursor-claude"] == (now + 86400, "quota", "usage limit reached")` and
   `quota.pauses(now)["cursor-gpt"]` with state `"login"`: a logged-out sibling never shortens a longer pause.
-- [ ] Same walk: README.md has 152 lines, the cursor row above as a whole line, and a line holding `Cursor reads out no usage
+- [x] Same walk: README.md has 152 lines, the cursor row above as a whole line, and a line holding `Cursor reads out no usage
   left, so each of its two seats is metered.`; the grant below's n equals the fragment's lines plus roles.toml's lines
   that start `"cursor-claude",` or `"cursor-gpt",` plus what quota.py grew by (from 338) plus what detect.py grew by (from
   210).
-- [ ] tests/test_route.py `test_a_role_goes_to_the_best_usable_seat_of_another_family`: its expected `"build"`, `"review"`
+- [x] tests/test_route.py `test_a_role_goes_to_the_best_usable_seat_of_another_family`: its expected `"build"`, `"review"`
   and `"plan"` lists become `["claude", "codex", "gemini", "kimi", "cursor-claude", "cursor-gpt", "deepseek"]`,
   `["codex", "gemini", "kimi", "deepseek", "cursor-gpt", "cursor-claude", "local", "claude"]` and
   `["claude", "codex", "gemini", "kimi", "cursor-claude", "cursor-gpt", "deepseek"]`; tests/test_route_ranks.py's
   `ranks["build"]` list becomes the same build list. No other line of either file changes (`just fmt` may wrap them).
-- [ ] tests/grants/369-cursor-cli-is-two-seats-of-two-families.txt is new and holds the one line
-  `rudnik +<n> Cursor CLI is two seats of two families`, n exactly the lines this spec adds under rudnik/ (by ## Size: 70).
+- [x] tests/test_seats_table.py `test_the_kimi_seat_calls_the_kimi_code_plan_whose_usages_the_probe_reads`: the shipped
+  unpinned tables are four, `assert unpinned == {"deepseek", "kimi", "cursor-claude", "cursor-gpt"}, unpinned`, and the
+  comment above it says Cursor's two are unpinned since spec 369. No other line of the file changes (the gate's first
+  stop: it held exactly `{"deepseek", "kimi"}`).
+- [x] tests/grants/369-cursor-cli-is-two-seats-of-two-families.txt is new and holds the one line
+  `rudnik +<n> Cursor CLI is two seats of two families`, n exactly the lines this spec adds under rudnik/ (by ## Size: 69).
   tests/test_module_budget.py does not change.
-- [ ] tests/test_cursor_seats.py, tests/test_route.py, tests/test_route_ranks.py, tests/test_gemini_seat.py,
+- [x] tests/test_cursor_seats.py, tests/test_route.py, tests/test_route_ranks.py, tests/test_gemini_seat.py,
   tests/test_doctor.py, tests/test_quota.py, tests/test_quota_clock.py, tests/test_detect.py, tests/test_image.py,
   tests/test_creds.py, tests/test_readme.py, tests/test_seats.py, tests/test_split_vendors_toml.py, tests/test_role.py,
-  tests/test_review.py, tests/test_report.py, tests/test_board.py, tests/test_probe.py, tests/test_note.py,
+  tests/test_review.py, tests/test_report.py, tests/test_seats_table.py, tests/test_board.py, tests/test_probe.py, tests/test_note.py,
   tests/test_push_commit.py, tests/test_remove.py and tests/test_module_budget.py pass.
 
 ## Inputs
@@ -196,6 +200,7 @@ tests/test_gemini_seat.py):
 - tests/test_cursor_seats.py
 - tests/test_route.py
 - tests/test_route_ranks.py
+- tests/test_seats_table.py
 - tests/grants/369-cursor-cli-is-two-seats-of-two-families.txt
 
 ## Depends on
@@ -203,8 +208,8 @@ tests/test_gemini_seat.py):
 262-a-specs-line-grant-is-a-file-of-its-own   # the line grant is its file in tests/grants/
 
 ## Size
-+70 lines under rudnik/ (the fragment 47, roles.toml 6, quota.py 16, detect.py 1). A trial on main at ade2bed3 with
-quota.py at +13 (before the longer-pause guard's three lines): the walk and the 21 suites above passed (60 tests),
++69 lines under rudnik/ (the fragment 47, roles.toml 6, quota.py 15, detect.py 1). A trial on main at ade2bed3 with
+quota.py at +13 (before the longer-pause guard's two lines; with them the walk passes at +69): the walk and the 21 suites above passed (60 tests),
 `ruff check` and `ruff format --check` clean. About +220 in the walk.
 
 ## Out of scope

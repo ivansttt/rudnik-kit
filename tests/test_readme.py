@@ -77,6 +77,19 @@ UNINSTALL = re.compile(r"\*\*Uninstall\*\*.*?(?=\n\*\*|\n#|\Z)", re.DOTALL)
 SPAN = re.compile(r"`([^`\n]+)`")
 HEADER = re.compile(r"\[[^\[\]]+\]")
 SETTINGS = ("[alerts] url", "[night] at", "[seats.<name>] account", "--port")
+# Spec 373: the board's row gives three ways to its page and what Web Push needs; the company network's name is the
+# README's one (tests use .test names), and the README's bound is tests/test_creds.py's.
+BOARD_ROW = (
+    "ssh -L",
+    "[board] listen",
+    "ca_cert",
+    "--pair",
+    "tailscale serve",
+    "push.apple.com",
+    "board.corp.lan",
+)
+LOOPBACK_ONLY = "listens on 127.0.0.1 only"
+CREDS_MAX_LINES = 152
 
 
 def _fenced(lines: list[str]) -> tuple[int, list[str]]:
@@ -523,3 +536,58 @@ def test_the_readme_gets_the_analysers_on_ubuntu_and_fedora_too() -> None:
     ):
         assert prerequisite not in analysers, (prerequisite, analysers)
         assert sum(prerequisite in line for line in lines) == 1, prerequisite
+
+
+def test_the_readmes_board_row_gives_three_ways_in_and_what_web_push_needs() -> None:
+    """Spec 373: the board's one Plug-ins row gives the three ways to its page, over SSH, on a company network (its own
+    cert or one rudnik makes from the company CA, then `--pair`) and on a tailnet, and what Web Push needs; it no longer
+    says the board listens on 127.0.0.1 only. The README gains no line, no Plug-ins span pastes `[table] key = value`,
+    and the README and the tests that name the board's company names pass the privacy check."""
+    lines = README.read_text(encoding="utf-8").splitlines()
+    bound = re.search(
+        r"^README_MAX_LINES = (\d+)$",
+        (HERE / "test_creds.py").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert bound and int(bound.group(1)) == CREDS_MAX_LINES, bound
+    assert len(lines) <= CREDS_MAX_LINES, len(lines)
+    start = lines.index("## Plug-ins")
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    section = lines[start + 1 : end]
+    rows = [
+        line
+        for line in section
+        if line.startswith("|") and "board" in PLUGIN_NAMED.findall(line)
+    ]
+    assert len(rows) == 1, rows
+    row = " ".join(rows[0].split())
+    missing = [needle for needle in BOARD_ROW if needle not in row]
+    assert not missing, (missing, row)
+    assert LOOPBACK_ONLY not in row, row
+    pasted = [
+        span
+        for line in section
+        if not FENCE.match(line)
+        for span in SPAN.findall(line)
+        if HEADER.search(span) and "=" in span
+    ]
+    assert not pasted, pasted
+
+    privacy = subprocess.run(
+        [
+            sys.executable,
+            str(PRIVACY),
+            "README.md",
+            "tests/test_board.py",
+            "tests/test_readme.py",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+    )
+    assert privacy.returncode == 0, privacy.stdout + privacy.stderr

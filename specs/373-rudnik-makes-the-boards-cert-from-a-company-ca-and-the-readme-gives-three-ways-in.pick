@@ -1,0 +1,16 @@
+records fccef39b24faffa9d18ca677b37e76f4f46ec8a8
+tests/test_alerts_stop.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_alerts_webpush.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_board.py  the spec names it
+tests/test_board_answer.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_board_health.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_board_logs.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_board_tools.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_module_budget.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_rehearse.py  its record names README.md
+tests/test_rehearse_plea_judged.py  its record names README.md
+tests/test_sandbox.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_update_byhand_back.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_update_release.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_update_switch.py  its record names plugins/board/rudnik_board/__init__.py
+tests/test_update_trial.py  its record names plugins/board/rudnik_board/__init__.py

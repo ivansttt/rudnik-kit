@@ -10,6 +10,7 @@ remote's main holds a PLAN.md and an order with a landed, a building, a stopped 
 and the page, served on a free port in a thread, read them with the two cards."""
 
 import contextlib
+import datetime
 import hashlib
 import http.client
 import importlib
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -25,8 +27,13 @@ import types
 from collections.abc import Callable, Iterator
 from importlib.metadata import entry_points
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -80,6 +87,8 @@ PLAN_TEXT = (
     f"- [ ] {OPEN_LINE}\n"
 )
 SERVER_SECONDS = 15
+# `rudnik <args>` in a child Python (spec 373), as tests/test_workers.py's stand-in runs it.
+RUDNIK = "import sys; from rudnik import cli; sys.exit(cli.main(sys.argv[1:]))"
 SEAT = "claude"
 LEFT = 0.25
 # The words a card never carries: a tool's output, a model's words, a stop's reason.
@@ -100,6 +109,15 @@ VENDOR_PREFIXES = (
 FAKE_CLAUDE = "#!/bin/sh\necho 'kit claude 1.0'\n"
 # The account both homes log their claude seat in to (spec 170): a label the owner names, which never leaves the box.
 ACCOUNT = "team@example.com"
+# The company network's name for the board (spec 372): a reserved .test one, as spec 313's.
+CORP = "board.corp.test"
+DAY_SECONDS = 86400
+# Spec 373: the board's other names, one an address (RFC 5737's TEST-NET-1); the company CA's name, and the longest leaf
+# Apple's platforms accept.
+CORP_IP = "192.0.2.7"
+CORP_TOO = "b.corp.test"
+CA_NAME = "Corp Test Issuing CA"
+LEAF_MOST_DAYS = 397
 
 
 class _Home:
@@ -228,6 +246,181 @@ def _ask(
         )
     finally:
         link.close()
+
+
+def _cert(
+    folder: Path, name: str, days_left: int, password: bytes | None = None
+) -> tuple[Path, Path]:
+    """A self-signed cert for name, its SAN, that ends days_left days from now, and its key, as PEM files in folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.datetime.now(datetime.UTC)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    made = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=30))
+        .not_valid_after(now + datetime.timedelta(days=days_left))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False
+        )
+        .sign(key, hashes.SHA256())
+    )
+    cert, kept = folder / "cert.pem", folder / "key.pem"
+    _ = cert.write_bytes(made.public_bytes(serialization.Encoding.PEM))
+    sealed = (
+        serialization.BestAvailableEncryption(password)
+        if password
+        else serialization.NoEncryption()
+    )
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, sealed
+    )
+    _ = kept.write_bytes(pem)
+    kept.chmod(0o600)
+    return cert, kept
+
+
+def _board_table(listen: int, cert: Path | None, key: Path | None) -> str:
+    """config.toml's `[board]` table: listen on the loopback address's port listen, cert and key when given, CORP named."""
+    lines = [
+        "[board]",
+        f'listen = "127.0.0.1:{listen}"',
+        f"names = [{json.dumps(CORP)}]",
+    ]
+    lines += [f"cert = {json.dumps(str(cert))}"] if cert else []
+    lines += [f"key = {json.dumps(str(key))}"] if key else []
+    return "\n".join(lines) + "\n"
+
+
+def _ca(folder: Path, rsa_key: bool) -> tuple[Path, Path]:
+    """A company CA named CA_NAME, good for ten years, an RSA or an EC key: its cert and its unencrypted key (0600), PEM
+    files in folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    key = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        if rsa_key
+        else ec.generate_private_key(ec.SECP256R1())
+    )
+    now = datetime.datetime.now(datetime.UTC)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, CA_NAME)])
+    usage = x509.KeyUsage(
+        digital_signature=True,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        key_cert_sign=True,
+        crl_sign=True,
+        encipher_only=False,
+        decipher_only=False,
+    )
+    made = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(usage, critical=True)
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False
+        )
+        .sign(key, hashes.SHA256())
+    )
+    cert, kept = folder / "ca.pem", folder / "ca-key.pem"
+    _ = cert.write_bytes(made.public_bytes(serialization.Encoding.PEM))
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    _ = kept.write_bytes(pem)
+    kept.chmod(0o600)
+    return cert, kept
+
+
+def _ca_table(listen: int, ca_cert: Path, ca_key: Path, names: list[str]) -> str:
+    """config.toml's `[board]` table: listen on the loopback address's port listen, its cert made from ca_cert and ca_key
+    for names."""
+    lines = [
+        "[board]",
+        f'listen = "127.0.0.1:{listen}"',
+        f"names = {json.dumps(names)}",
+        f"ca_cert = {json.dumps(str(ca_cert))}",
+        f"ca_key = {json.dumps(str(ca_key))}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _trusting(ca_cert: Path) -> ssl.SSLContext:
+    """A client that trusts ca_cert and nothing else, and checks the name. A phone wants no authority key identifier,
+    so neither does this client (OpenSSL's strict mode, on in Python 3.13's default context, does)."""
+    client = ssl.create_default_context(cafile=str(ca_cert))
+    client.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return client
+
+
+def _leaf(listen: int, client: ssl.SSLContext, name: str) -> x509.Certificate:
+    """The leaf the board's https listener serves for name, after client completed a handshake that verified it."""
+    raw = socket.create_connection(("127.0.0.1", listen), timeout=SERVER_SECONDS)
+    with client.wrap_socket(raw, server_hostname=name) as link:
+        der = link.getpeercert(binary_form=True)
+    assert der, name
+    return x509.load_der_x509_certificate(der)
+
+
+def _named(leaf: x509.Certificate) -> tuple[set[str], set[str]]:
+    """The leaf's SAN DNS names and its SAN addresses."""
+    sans = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    return set(sans.get_values_for_type(x509.DNSName)), {
+        str(each) for each in sans.get_values_for_type(x509.IPAddress)
+    }
+
+
+def _ask_tls(
+    port: int,
+    trusted: ssl.SSLContext,
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+    body: bytes = b"",
+) -> tuple[int, dict[str, str], bytes]:
+    """One request to the board's https listener on the loopback address, its TLS for server_hostname CORP under trusted
+    and its Host CORP: its status, its headers (names lowered) and its body."""
+    link = http.client.HTTPConnection(CORP, port, timeout=SERVER_SECONDS)
+    raw = socket.create_connection(("127.0.0.1", port), timeout=SERVER_SECONDS)
+    link.sock = trusted.wrap_socket(raw, server_hostname=CORP)
+    try:
+        link.request(method, path, body=body, headers=headers or {})
+        answer = link.getresponse()
+        body = answer.read()
+        return (
+            answer.status,
+            {name.lower(): value for name, value in answer.getheaders()},
+            body,
+        )
+    finally:
+        link.close()
+
+
+def _listening(port: int) -> bool:
+    """Whether anything takes a connection on the loopback address's port."""
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+    except OSError:
+        return False
+    return True
+
+
+def _into(done: list[int], args: list[str]) -> None:
+    """`rudnik <args>`, its exit code kept in done."""
+    done.append(cli.main(args))
 
 
 def _serving(port: int, server: threading.Thread) -> None:
@@ -634,6 +827,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
     # landing on its card, which `rudnik health`'s module health.py reads in 95 lines at most (spec 330). logs.py grows
     # to 80 lines for the lines its holder ships, and ship.py, which ships them, holds 80 at most (spec 332). By 8 more
     # for the page's VAPID key and its phone alerts button, whose Web Push module webpush.py holds 200 at most (spec 364).
+    # By 45 more for the https listener on a company network, whose login module login.py holds 90 at most (spec 372).
     board_pkg = ROOT / "plugins" / "board" / "rudnik_board"
     for module, most in (
         ("show.py", 69),
@@ -644,6 +838,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         ("health.py", 95),
         ("ship.py", 80),
         ("webpush.py", 200),
+        ("login.py", 90),
     ):
         size = (board_pkg / module).read_bytes().count(b"\n")
         assert size <= most, (module, size)
@@ -660,7 +855,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         for each in ("__init__.py", "page.html")
     ]
     most = 319 + 69 + 12 + 55 + 70 + 20 + 20 + 20 + 4 + 20 + 10 + 10 + 10 + 20 + 10
-    assert sum(sizes) <= most + 13 + 15 + 8, sizes
+    assert sum(sizes) <= most + 13 + 15 + 8 + 45, sizes
 
     # The page: `rudnik board --port N` in a thread, on the loopback address. GET / is the HTML page; GET /board.json the
     # snapshot with an ETag, and 304 when asked again with it; any other method is 405.
@@ -1186,6 +1381,420 @@ def test_the_board_answers_a_name_config_toml_lists_and_no_other(
     assert code == 200, (code, said)
     head = _git(remote, "show", f"main:{order.ORDER}").splitlines()[0]
     assert head == "hold release now", head
+
+
+def test_the_board_serves_https_on_its_listen_address_only_after_a_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Spec 372: `[board] listen` makes `rudnik board` also serve https there, with the cert and key config.toml names,
+    # beside the plain loopback page. On it, a request without a session cookie is sent to /login (GET /) or refused
+    # (401); `rudnik board --pair` prints a code good for one login and five tries, which buys a Secure, HttpOnly,
+    # SameSite=Strict cookie; the server drops a session 400 days old itself, and `--forget` drops them all.
+    tmp = tmp_path.resolve()
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    remote = kit.remote(
+        tmp, {"justfile": "check:\n    true\n", ".rudnik.toml": 'check = "true"\n'}
+    )
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux"}, monkeypatch)
+    cert, key = _cert(tmp / "pki", CORP, 30)
+    trusted = ssl.create_default_context(cafile=str(cert))
+    port, listen = _free_port(), _free_port()
+    with home.use():
+        mine = conf.mine_path()
+        kept = mine.read_text(encoding="utf-8")
+        conf.write_atomic(mine, f"{kept}\n{_board_table(listen, cert, key)}")
+        server = threading.Thread(
+            target=cli.main, args=(["board", "--port", str(port)],), daemon=True
+        )
+        server.start()
+        _serving(port, server)
+        _serving(listen, server)
+        token = (home.state() / "board" / "token").read_text(encoding="utf-8").strip()
+
+        def pair() -> str:
+            _ = capsys.readouterr()
+            assert cli.main(["board", "--pair"]) == 0
+            printed = capsys.readouterr().out
+            assert len(printed.splitlines()) == 1 and len(printed.split()) == 4, printed
+            return printed.strip()
+
+        def login(code: str) -> tuple[int, dict[str, str], bytes]:
+            sent = json.dumps({"code": code}).encode("utf-8")
+            kind = {"Content-Type": "application/json"}
+            return _ask_tls(listen, trusted, "POST", "/login", kind, sent)
+
+        def session(code: str) -> str:
+            got, headers, said = login(code)
+            assert got == 303, (got, said)
+            flags = {
+                part.strip().lower()
+                for part in headers.get("set-cookie", "").split(";")
+            }
+            assert {"secure", "httponly", "samesite=strict"} <= flags, headers
+            cookie = headers["set-cookie"].split(";")[0].strip()
+            assert (
+                cookie.startswith("rudnik_session=") and cookie != "rudnik_session="
+            ), cookie
+            return cookie
+
+        def sent_to_login(cookie: str | None) -> bool:
+            asked = {"Cookie": cookie} if cookie else {}
+            got, headers, said = _ask_tls(listen, trusted, "GET", "/", asked)
+            if got == 200:
+                return False
+            assert got == 303, (got, said[:200])
+            return urlsplit(headers.get("location", "")).path == "/login"
+
+        # No cookie: the page sends to /login, the snapshot is refused, the manifest and the login page are open.
+        assert sent_to_login(None)
+        code, _, said = _ask_tls(listen, trusted, "GET", "/board.json")
+        assert code == 401, (code, said[:200])
+        code, _, said = _ask_tls(listen, trusted, "GET", "/manifest.webmanifest")
+        assert code == 200 and json.loads(said)["start_url"] == "/", (code, said)
+        code, _, said = _ask_tls(listen, trusted, "GET", "/login")
+        assert code == 200, (code, said[:200])
+        # Five wrong codes spend the right one.
+        right = pair()
+        for wrong in ("no such words here", "no such words here", "a b c d", "x", ""):
+            code, _, said = login(wrong)
+            assert code == 403, (wrong, code, said)
+        code, _, said = login(right)
+        assert code == 403, (code, said)
+        # A new code buys a session cookie, which opens the page with the token and a tokened action.
+        cookie = session(pair())
+        code, _, page = _ask_tls(listen, trusted, "GET", "/", {"Cookie": cookie})
+        assert code == 200 and token.encode() in page, (code, page[:200])
+        sent = {
+            "Content-Type": "application/json",
+            "X-Rudnik-Token": token,
+            "Cookie": cookie,
+        }
+        wanted = json.dumps({"spec": home.name, "words": "release now"}).encode("utf-8")
+        code, _, said = _ask_tls(listen, trusted, "POST", "/hold", sent, wanted)
+        assert code == 200, (code, said)
+        # The server ages the session itself: made 401 days ago, the same cookie is sent to /login.
+        sessions = home.state() / "board" / "sessions.json"
+        text = sessions.read_text(encoding="utf-8")
+        assert cookie.partition("=")[2] not in text, text
+        now, moved = time.time(), list[float]()
+
+        def aged(item: object) -> object:
+            if isinstance(item, dict):
+                return {name: aged(value) for name, value in item.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+            if isinstance(item, list):
+                return [aged(value) for value in item]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+            if isinstance(item, bool) or not isinstance(item, int | float):
+                return item
+            if not now - 3600 < item <= now + 60:
+                return item
+            moved.append(item)
+            return type(item)(item - 401 * DAY_SECONDS)
+
+        loaded: object = json.loads(text)  # pyright: ignore[reportAny]
+        conf.write_atomic(sessions, json.dumps(aged(loaded)))
+        assert len(moved) == 1, text
+        assert sent_to_login(cookie)
+        # A new login, then `--forget`: the new cookie is sent to /login again.
+        cookie = session(pair())
+        assert not sent_to_login(cookie)
+        assert cli.main(["board", "--forget"]) == 0
+        assert sent_to_login(cookie)
+        # The https listener never serves plain http; the loopback page still needs no cookie.
+        try:
+            code, _, said = _ask(listen, "GET", "/", {"Host": CORP})
+        except (http.client.HTTPException, OSError):
+            code = None
+        assert code != 200, code
+        code, _, page = _ask(port, "GET", "/")
+        assert code == 200 and token.encode() in page, (code, page[:200])
+
+
+def test_the_board_refuses_a_listen_without_a_cert_that_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Spec 372: `[board] listen` without a cert and key that load, name every `[board] names` entry and have not ended is
+    # refused before anything listens: exit 2 and one line on stderr. An encrypted key fails to load; it never prompts.
+    tmp = tmp_path.resolve()
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    remote = kit.remote(
+        tmp, {"justfile": "check:\n    true\n", ".rudnik.toml": 'check = "true"\n'}
+    )
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux"}, monkeypatch)
+    cases: dict[str, tuple[Path | None, Path | None]] = {
+        "no cert": (None, None),
+        "a cert for another name": _cert(tmp / "other", "other.corp.test", 30),
+        "an expired cert": _cert(tmp / "expired", CORP, -1),
+        "an encrypted key": _cert(tmp / "sealed", CORP, 30, b"pw"),
+    }
+    with home.use():
+        mine = conf.mine_path()
+        kept = mine.read_text(encoding="utf-8")
+        for case, (cert, key) in cases.items():
+            port, listen = _free_port(), _free_port()
+            conf.write_atomic(mine, f"{kept}\n{_board_table(listen, cert, key)}")
+            _ = capsys.readouterr()
+            done: list[int] = []
+            start = threading.Thread(
+                target=_into,
+                args=(done, ["board", "--port", str(port)]),
+                daemon=True,
+            )
+            start.start()
+            start.join(SERVER_SECONDS)
+            said = capsys.readouterr().err
+            assert not start.is_alive(), (case, "rudnik board started", said)
+            assert done == [2], (case, done, said)
+            assert len(said.strip().splitlines()) == 1, (case, said)
+            assert not _listening(listen) and not _listening(port), case
+
+
+def test_the_board_makes_its_cert_from_a_company_ca_and_a_phone_chain_verifies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Spec 373: `[board] ca_cert` and `ca_key` stand in for `cert` and `key`: `rudnik board` checks the CA, then makes
+    # an EC leaf for `[board] names` (an address an IP SAN), serverAuth, ca=False, at most 397 days, kept in the state
+    # folder's board/tls 0600 and served with the CA behind it. A restart makes a new leaf when the names or the CA
+    # changed; a CA key others can read, or a key that is not the CA's, is refused before anything listens. Doctor's
+    # `plugin-board-check` reaches the listener for each name: ok naming the first, or the one fix.
+    # `rudnik board` runs as a child process, as the service runs it, so a restart is a real stop and a start.
+    tmp = tmp_path.resolve()
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    remote = kit.remote(
+        tmp, {"justfile": "check:\n    true\n", ".rudnik.toml": 'check = "true"\n'}
+    )
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux"}, monkeypatch)
+    paths = [str(site), str(kit.PLUGINS / "board"), str(ROOT)]
+    python_path = os.pathsep.join(
+        [*paths, *filter(None, [os.environ.get("PYTHONPATH")])]
+    )
+    env = home.env | {"PYTHONPATH": python_path}
+    started: list[subprocess.Popen[bytes]] = []
+    ca_cert, ca_key = _ca(tmp / "ca-one", rsa_key=True)
+    other_cert, other_key = _ca(
+        tmp / "ca-two", rsa_key=False
+    )  # the same subject, another key
+    listen = _free_port()
+    names = [CORP, CORP_IP]
+
+    def start(cert: Path, key: Path, named: list[str]) -> tuple[int | None, str]:
+        """config.toml's [board] set to cert, key and named, then `rudnik board`: None once it serves https on
+        listen, else its exit code; and what it wrote to stderr."""
+        with home.use():
+            mine = conf.mine_path()
+            kept = mine.read_text(encoding="utf-8").split("\n[board]\n")[0]
+            conf.write_atomic(mine, f"{kept}\n{_ca_table(listen, cert, key, named)}")
+        err = tmp / f"board-{len(started)}.err"
+        with err.open("wb") as sink:
+            child = subprocess.Popen(
+                [sys.executable, "-c", RUDNIK, "board", "--port", str(_free_port())],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=sink,
+            )
+        started.append(child)
+        deadline = time.time() + SERVER_SECONDS
+        while time.time() < deadline:
+            if child.poll() is not None:
+                return child.returncode, err.read_text(encoding="utf-8")
+            if _listening(listen):
+                return None, err.read_text(encoding="utf-8")
+            time.sleep(0.1)
+        raise AssertionError(f"rudnik board neither serves on {listen} nor ends")
+
+    def stop() -> None:
+        for child in started:
+            child.kill()
+            _ = child.wait(SERVER_SECONDS)
+        deadline = time.time() + SERVER_SECONDS
+        while _listening(listen) and time.time() < deadline:
+            time.sleep(0.1)
+        assert not _listening(listen), listen
+
+    def board_check() -> list[tuple[str, bool, str]]:
+        with home.use():
+            return [c for c in doctor._plugins() if c[0] == "plugin-board-check"]  # pyright: ignore[reportPrivateUsage]
+
+    try:
+        # It serves: a client that trusts only the CA completes a handshake for the name, and for the address.
+        code, said = start(ca_cert, ca_key, names)
+        assert code is None, (code, said)
+        leaf = _leaf(listen, _trusting(ca_cert), CORP)
+        assert _leaf(listen, _trusting(ca_cert), CORP_IP) == leaf
+        assert _named(leaf) == ({CORP}, {CORP_IP}), _named(leaf)
+        used = leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        assert ExtendedKeyUsageOID.SERVER_AUTH in list(used), used
+        limits = leaf.extensions.get_extension_for_class(x509.BasicConstraints).value
+        assert not limits.ca, limits
+        lifetime = leaf.not_valid_after_utc - leaf.not_valid_before_utc
+        assert lifetime <= datetime.timedelta(days=LEAF_MOST_DAYS), lifetime
+        made = home.state() / "board" / "tls" / "key.pem"
+        assert made.is_file() and made.stat().st_mode & 0o777 == 0o600, made
+
+        # A name added: the restart serves a new leaf naming all three.
+        stop()
+        names = [CORP, CORP_IP, CORP_TOO]
+        code, said = start(ca_cert, ca_key, names)
+        assert code is None, (code, said)
+        leaf = _leaf(listen, _trusting(ca_cert), CORP_TOO)
+        assert _named(leaf) == ({CORP, CORP_TOO}, {CORP_IP}), _named(leaf)
+
+        # The CA replaced by a second one of the same name: the restart's leaf verifies under the second CA alone.
+        stop()
+        code, said = start(other_cert, other_key, names)
+        assert code is None, (code, said)
+        leaf = _leaf(listen, _trusting(other_cert), CORP)
+        assert _named(leaf) == ({CORP, CORP_TOO}, {CORP_IP}), _named(leaf)
+
+        # Doctor reaches the listener for each name: ok, naming the first; with the board stopped, the one fix.
+        checked = board_check()
+        assert len(checked) == 1 and checked[0][1], checked
+        assert CORP in checked[0][2], checked
+        stop()
+        checked = board_check()
+        assert len(checked) == 1 and not checked[0][1], checked
+        assert "rudnik service install" in checked[0][2], checked
+
+        # A CA key others can read: exit 2, and the one line gives the chmod that fixes it.
+        other_key.chmod(0o644)
+        code, said = start(other_cert, other_key, names)
+        assert code == 2 and len(said.strip().splitlines()) == 1, (code, said)
+        assert "chmod 600" in said, said
+        other_key.chmod(0o600)
+        # A key that is not the CA's: exit 2 with one line, and nothing listens.
+        code, said = start(ca_cert, other_key, names)
+        assert code == 2 and len(said.strip().splitlines()) == 1, (code, said)
+        assert not _listening(listen), listen
+    finally:
+        for child in started:
+            child.kill()
+            _ = child.wait(SERVER_SECONDS)
+
+
+def test_the_leaf_made_from_a_company_ca_holds_its_first_name_as_cn_however_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Spec 374 (373's review, c2999ce5d712): the leaf's subject CN is the first `[board] names` entry, a valid DNS name
+    # past 64 characters too; and a restart with the same names in another order makes a leaf whose CN is the new first.
+    tmp = tmp_path.resolve()
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    remote = kit.remote(
+        tmp, {"justfile": "check:\n    true\n", ".rudnik.toml": 'check = "true"\n'}
+    )
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux"}, monkeypatch)
+    ca_cert, ca_key = _ca(tmp / "ca", rsa_key=False)
+    long_name = (
+        "a" * 63 + "." + CORP.partition(".")[2]
+    )  # a 63-character label: 73 in all
+
+    def served(names: list[str]) -> x509.Certificate:
+        """`rudnik board` started anew with [board] names set to names: the leaf it serves for the first, verified."""
+        port, listen = _free_port(), _free_port()
+        mine = conf.mine_path()
+        kept = mine.read_text(encoding="utf-8").split("\n[board]\n")[0]
+        conf.write_atomic(mine, f"{kept}\n{_ca_table(listen, ca_cert, ca_key, names)}")
+        server = threading.Thread(
+            target=cli.main, args=(["board", "--port", str(port)],), daemon=True
+        )
+        server.start()
+        _serving(listen, server)
+        return _leaf(listen, _trusting(ca_cert), names[0])
+
+    def common(leaf: x509.Certificate) -> list[str]:
+        return [
+            str(each.value)
+            for each in leaf.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+        ]
+
+    with home.use():
+        leaf = served([long_name, CORP])
+        assert _named(leaf) == ({long_name, CORP}, set()), _named(leaf)
+        assert common(leaf) == [long_name], leaf.subject
+        # The same names, the other first: the restart's leaf names CORP as its CN.
+        leaf = served([CORP, long_name])
+        assert _named(leaf) == ({long_name, CORP}, set()), _named(leaf)
+        assert common(leaf) == [CORP], leaf.subject
+
+
+def test_a_login_neither_restores_a_replaced_code_nor_outlives_a_forget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Spec 372's review: a failed login that read the code before a new `--pair` must not write the old one back; a
+    # login under way when `--forget` runs must not leave a live session; a code JSON decodes to a lone surrogate is a
+    # failed try, never a crash.
+    tmp = tmp_path.resolve()
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    remote = kit.remote(
+        tmp, {"justfile": "check:\n    true\n", ".rudnik.toml": 'check = "true"\n'}
+    )
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux"}, monkeypatch)
+    with home.use():
+        login = importlib.import_module("rudnik_board.login")
+        read = login._read  # pyright: ignore[reportAny]
+        reading, go = threading.Event(), threading.Event()
+
+        def paused(name: str) -> object:
+            got: object = read(name)  # pyright: ignore[reportAny]
+            if name == "pair.json" and threading.current_thread().name == "late":
+                reading.set()
+                assert go.wait(SERVER_SECONDS)
+            return got
+
+        monkeypatch.setattr(login, "_read", paused)
+
+        def raced(code: str, other: list[str]) -> list[object]:
+            """login(code) in a thread paused after it reads the code, while `rudnik board <other>` runs."""
+            done: list[object] = []
+            late = threading.Thread(
+                target=lambda: done.append(login.login(code)), name="late", daemon=True
+            )
+            late.start()
+            assert reading.wait(SERVER_SECONDS)
+            _ = capsys.readouterr()
+            ran: list[int] = []
+            rival = threading.Thread(target=_into, args=(ran, other), daemon=True)
+            rival.start()
+            time.sleep(0.5)
+            go.set()
+            late.join(SERVER_SECONDS)
+            rival.join(SERVER_SECONDS)
+            reading.clear()
+            go.clear()
+            assert ran == [0], ran
+            return done
+
+        def pair() -> str:
+            _ = capsys.readouterr()
+            assert cli.main(["board", "--pair"]) == 0
+            return capsys.readouterr().out.strip()
+
+        # A wrong try in flight while `--pair` replaces the code: the new code still logs in.
+        _ = pair()
+        assert raced("no such words here", ["board", "--pair"]) == [None]
+        fresh = capsys.readouterr().out.strip()
+        assert len(fresh.split()) == 4, fresh
+        made = login.login(fresh)
+        assert isinstance(made, str) and made.startswith("rudnik_session="), made
+        # A right login in flight while `--forget` runs: its session is not live after.
+        done = raced(pair(), ["board", "--forget"])
+        assert len(done) == 1 and isinstance(done[0], str), done
+        assert not login.valid(done[0].split(";")[0]), done
+        # A lone surrogate, as JSON's "\\ud800" decodes, is one failed try.
+        _ = pair()
+        assert login.login(json.loads('"\\ud800"')) is None
+        assert (
+            json.loads((home.state() / "board" / "pair.json").read_text())["tries"] == 1
+        )
 
 
 def test_the_board_serves_its_service_worker_and_keeps_a_phones_push_subscription(

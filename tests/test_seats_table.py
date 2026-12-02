@@ -88,9 +88,10 @@ def test_the_kimi_seat_calls_the_kimi_code_plan_whose_usages_the_probe_reads() -
     assert kimi["hosts"] == [host], kimi["hosts"]
     assert kimi["metered"] is False and kimi["pinned"] is False, kimi
     assert set(kimi["models"].values()) == {"kimi-for-coding"}, kimi["models"]
-    # The exception to spec 006's pinning is exactly two shipped tables, and the README names the key the row takes.
+    # The exception to spec 006's pinning is exactly four shipped tables (Cursor's two since spec 369), and the README
+    # names the key the row takes.
     unpinned = {name for name, entry in table.items() if entry.get("pinned") is False}
-    assert unpinned == {"deepseek", "kimi"}, unpinned
+    assert unpinned == {"deepseek", "kimi", "cursor-claude", "cursor-gpt"}, unpinned
     make = kimi["login"]["make"]
     assert make == "a Kimi Code API key from kimi.com/code", make
     readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()

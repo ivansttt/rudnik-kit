@@ -23,7 +23,8 @@ KERNEL_WORD = 2  # "Linux version <kernel> ..."
 OFF = "off (config.toml)"
 CLI_LOGINS = ("file", "token")
 VERSION_SECONDS = 5
-VERSION = re.compile(r"\d+(?:\.\d+)+")
+# A build hash after the version is kept: Cursor names its downloads `2026.12.02-5c6ebdc` (spec 369).
+VERSION = re.compile(r"\d+(?:\.\d+)+(?:-[0-9a-f]{7,40}\b)?")
 UNKNOWN_VERSION = "?"
 # A Mac's container VM, as its runtime reports it: cores, then memory in bytes (spec 277).
 MAC_ASK = {"podman": "{{.Host.CPUs}} {{.Host.MemTotal}}", "docker": "{{.NCPU}} {{.MemTotal}}"}  # fmt: skip

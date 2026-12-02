@@ -6,6 +6,8 @@ build = [
     "codex",    # a close second, and a family Claude can review
     "gemini",   # a Google login, free within its day's quota
     "kimi",     # a capable builder through the Anthropic-compatible endpoint
+    "cursor-claude", # Claude's model on a Cursor key, billed by use
+    "cursor-gpt", # GPT on the same Cursor key, billed by use
     "deepseek", # last: billed by use, and better kept for review
 ]
 
@@ -14,6 +16,8 @@ review = [
     "gemini",   # a fifth family, free within a Google login's day
     "kimi",     # a third family, flat-priced
     "deepseek", # a review costs cents where it is billed by use
+    "cursor-gpt", # GPT on a Cursor key reviews Claude's branch, billed by use
+    "cursor-claude", # Claude's model on a Cursor key reviews GPT's branch, billed by use
     "local",    # free on this box's own model server, though a small model reads less sharply
     "claude",   # last: it builds most branches, so it can review the fewest
 ]
@@ -23,6 +27,8 @@ plan = [
     "codex",    # plans well, and is often free when Claude builds
     "gemini",   # plans fairly, free within its day's quota
     "kimi",     # a fair plan at a flat price
+    "cursor-claude", # Claude's model on a Cursor key, billed by use
+    "cursor-gpt", # GPT on the same Cursor key, billed by use
     "deepseek", # last: billed by use
 ]
 

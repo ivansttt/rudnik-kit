@@ -1,4 +1,4 @@
-next 371
+next 376
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -363,5 +363,10 @@ next 371
 366-release-0-3-0 landed ab4a37a89931
 367-the-loop-proves-a-release-in-a-child-and-never-waits-for-it landed b2323d5542dc
 368-a-retry-after-a-gate-kit-stop-gates-the-same-head-again landed 8d3fceada538
-369-cursor-cli-is-two-seats-of-two-families ready
+369-cursor-cli-is-two-seats-of-two-families landed c49b0e3cb0e2
 370-the-tree-names-no-private-word-so-0-3-0-can-be-released landed 67882f904c7a
+371-a-new-version-on-main-is-released-without-the-owner landed 9c5188d940aa
+372-the-board-serves-https-on-the-company-network-behind-a-login landed 8406e737c0d4
+373-rudnik-makes-the-boards-cert-from-a-company-ca-and-the-readme-gives-three-ways-in landed ebc328ea47de
+374-373-review-left landed c93ac6d1fc37
+375-release-0-4-0 landed c8ea4fe1cfed

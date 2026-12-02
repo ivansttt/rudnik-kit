@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2 Dec 2026
+
+- The board serves https on a company network behind a login: `[board] listen` adds an https listener beside the
+  loopback one, with the company's cert (`[board] cert` and `key`) or a leaf the kit makes and renews from the company's
+  CA (`[board] ca_cert` and `ca_key`). A phone logs in once with the code `rudnik board --pair` prints, `rudnik board
+  --forget` logs every phone out, and `rudnik doctor` checks the listener's cert. The README's board row gives three ways in.
+- Cursor's CLI is two seats of two families on one Cursor key, `cursor-claude` and `cursor-gpt`.
+- `tools/release.py --if-new` releases the version main names only when it has no tag, so a timer can release on its own.
+
 ## 0.3.0 — 2 Dec 2026
 
 - Seats are read before they are tried: a Claude seat from its rate-limit headers first, a Codex seat is held until it is

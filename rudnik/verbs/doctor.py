@@ -119,19 +119,26 @@ def _checks(calls: bool) -> Iterator[Check]:
 
 def _plugins() -> Iterator[Check]:
     """Each tick or judge plug-in's `unset()` line, what to add to set what it needs, as ok (spec 219, 272): a setting not made is a
-    fact, as a seat not set up is, never a miss that stops `./install.sh --join`. A plug-in that cannot say is a MISS."""
+    fact, as a seat not set up is, never a miss that stops `./install.sh --join`. A plug-in that cannot say is a MISS.
+    A tick plug-in's optional `check()` returns None or (ok, line), yielded as `plugin-<name>-check` (spec 373)."""
     ticks = cli.plugins(cli.PLUGIN_TICKS)
     named = {entry.name for entry in ticks}
     judges = [e for e in cli.plugins(cli.PLUGIN_JUDGES) if e.name not in named]
     for entry in [*ticks, *judges]:
         try:
-            unset = getattr(entry.load(), "unset", None)
+            module = entry.load()
+            unset = getattr(module, "unset", None)
             line = unset() if unset is not None else None
+            check = getattr(module, "check", None) if entry.name in named else None
+            checked: object = check() if check is not None else None
         except cli.PLUGIN_FAULTS as err:
             yield (f"plugin-{entry.name}", False, cli.fault(err))
             continue
         if line is not None:
             yield (f"plugin-{entry.name}", True, line)
+        if isinstance(checked, tuple) and len(checked) == 2:  # pyright: ignore[reportUnknownArgumentType]
+            ok, said = checked  # pyright: ignore[reportUnknownVariableType]
+            yield (f"plugin-{entry.name}-check", ok is True, str(said))  # pyright: ignore[reportUnknownArgumentType]
 
 
 def _proof(code: str, prove: Callable[..., Proof], *args: object) -> Check:

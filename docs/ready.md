@@ -48,6 +48,40 @@ landing the gate passed, so no box name of the build history ships. The tree shi
 The copies a building kit writes (`.claude/skills/`, `.claude/kit-copies`) are ignored and in no tree.
 Each release's parent is the release before it, so going public publishes every release, not the newest alone.
 
+0. Releasing on its own (spec 371). On the one box that can push to both repositories, with the private list at
+   `~/.config/rudnik/private-words` (mode 0600), a user timer runs every 15 minutes in a clean clone of main.
+   `~/.config/systemd/user/rudnik-release.service`:
+
+   ```ini
+   [Unit]
+   Description=Release the version main names, if it has no tag
+
+   [Service]
+   Type=oneshot
+   WorkingDirectory=<clone>
+   ExecStart=/bin/sh -c 'git pull -q --ff-only && python3 tools/release.py --words %h/.config/rudnik/private-words --if-new'
+   ```
+
+   `~/.config/systemd/user/rudnik-release.timer`:
+
+   ```ini
+   [Unit]
+   Description=Check main for a new version every 15 minutes
+
+   [Timer]
+   OnCalendar=*:0/15
+   Persistent=true
+
+   [Install]
+   WantedBy=timers.target
+   ```
+
+   Then `systemctl --user enable --now rudnik-release.timer`. A tick releases the version HEAD of main names,
+   if that version has no tag on origin; if it has, the tick says `release: v<version> is out` and clones
+   nothing. It makes no promise of time. A refusal (privacy, a landing the gate did not pass, a dirty clone) is
+   in `journalctl --user -u rudnik-release`, and the version waits until a later tick passes or you act. If main
+   raises the version twice between two ticks, the earlier version is never tagged: the timer releases what main
+   is, as the hand run does. Steps 1-6 still hold; step 0 replaces only the hand run in step 1.
 1. Cut the release from main with your private list in place: `tools/release.py --words <list>`. It runs
    `tools/privacy.py` on the release tree and `tools/privacy.py --commits` on the release commit, and refuses
    on a hit.

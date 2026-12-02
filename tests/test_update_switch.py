@@ -341,6 +341,16 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
 
+NETWORK = """## 0.4.0 — 2 Dec 2026
+
+- The board serves https on a company network behind a login: `[board] listen` adds an https listener beside the
+  loopback one, with the company's cert (`[board] cert` and `key`) or a leaf the kit makes and renews from the company's
+  CA (`[board] ca_cert` and `ca_key`). A phone logs in once with the code `rudnik board --pair` prints, `rudnik board
+  --forget` logs every phone out, and `rudnik doctor` checks the listener's cert. The README's board row gives three ways in.
+- Cursor's CLI is two seats of two families on one Cursor key, `cursor-claude` and `cursor-gpt`.
+- `tools/release.py --if-new` releases the version main names only when it has no tag, so a timer can release on its own.
+"""
+
 MINOR = """## 0.3.0 — 2 Dec 2026
 
 - Seats are read before they are tried: a Claude seat from its rate-limit headers first, a Codex seat is held until it is
@@ -425,7 +435,8 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
     update plug-in installed as `uv tool install --with plugins/update` would reads the nine bullets' lines for v0.2.0, and
     tools/privacy.py passes CHANGELOG.md. Spec 295: the kit says 0.2.1, whose section opens CHANGELOG.md above 0.2.0's unchanged one.
     Spec 304: the kit says 0.2.2, whose section opens CHANGELOG.md above 0.2.1's unchanged one. Spec 364: the kit says 0.3.0,
-    whose section opens CHANGELOG.md above 0.2.2's unchanged one."""
+    whose section opens CHANGELOG.md above 0.2.2's unchanged one. Spec 375: the kit says 0.4.0, whose section opens
+    CHANGELOG.md above 0.3.0's unchanged one."""
     version = subprocess.run(
         [
             sys.executable,
@@ -438,16 +449,19 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.3.0\n", version
+    assert version == "0.4.0\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.3.0 — 2 Dec 2026", changelog
+    assert changelog.splitlines()[2] == "## 0.4.0 — 2 Dec 2026", changelog
     assert (
-        changelog == f"# Changelog\n\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
+        changelog
+        == f"# Changelog\n\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
     ), changelog
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    network = [line for line in NETWORK.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.4.0") == network
     minor = [line for line in MINOR.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.3.0") == minor
     nexts = [line for line in NEXT.splitlines()[1:] if line.strip()]

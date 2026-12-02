@@ -6,9 +6,11 @@ its features' step. Never a reason, a path or a tool's words: the codes are the 
 
 The board (spec 101): `rudnik board` serves one page on the box, each project's plan, every spec's state, every box and
 every seat, read from origin/main and the cards; `rudnik board --json` prints that snapshot once. It holds no truth of its
-own: it listens on 127.0.0.1 only, and its actions need the box's token, which only the page served from the box
-carries (spec 228). It answers a request named for 127.0.0.1, localhost or a name under `[board] names` in config.toml
-(spec 313), so `tailscale serve` on the box brings it to the owner's phone; reach it otherwise through an SSH tunnel.
+own, and its actions need the box's token, which only the page served from the box carries (spec 228). It answers a
+request named for 127.0.0.1, localhost or a name under `[board] names` in config.toml (spec 313). Three ways reach it,
+none on by default (spec 373): on 127.0.0.1 through an SSH tunnel; on a company network, where `[board] listen` serves
+it also over https behind a login (spec 372, login.py) with the company's `cert` and `key`, or a cert made from the
+company's `ca_cert` and `ca_key` (tls.py); and on a tailnet, by `tailscale serve` on the box.
 
 Install it beside the core: `uv tool install --force <checkout> --with <checkout>/plugins/board`.
 """
@@ -20,10 +22,11 @@ import math
 import re
 import secrets
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from importlib.resources import files
 from itertools import pairwise
 from pathlib import Path
@@ -35,13 +38,14 @@ from rudnik.ticks.beat import SILENT_AFTER_SECONDS
 from rudnik.verbs import doctor, hold, note, reject, retry, stop, withdraw
 from rudnik.verbs.version import declared_version
 
-from . import push, ship, tools, webpush
+from . import login, push, ship, tls, tools, webpush
 from .account import card_of as _card
 from .account import code, share
 from .account import tables as _tables
 from .looks import judge, looks
 from .records import PREFIX, page
 from .shots import shot, shots
+from .tls import check as check
 
 CARDS = "refs/rudnik/card/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -82,14 +86,12 @@ APP: dict[str, object] = {
     "name": "rudnik board",
     "short_name": "rudnik",
     "start_url": "/",
-    "display": "standalone",
 }
+APP.update({"display": "standalone"})
 APP.update({"background_color": "#fafafa", "theme_color": "#1565c0"})
 APP.update({"icons": [{"src": ICON, "sizes": "any", "type": "image/svg+xml"}]})
-WORKER, SUBSCRIBE = (
-    "/sw.js",
-    "/push/subscribe",
-)  # the service worker, a phone's push subscription (spec 322)
+WORKER = "/sw.js"  # the service worker (spec 322)
+SUBSCRIBE = "/push/subscribe"  # a phone's push subscription (spec 322)
 
 
 def tick(name: str) -> None:
@@ -243,25 +245,31 @@ def _features(name: str) -> list[conf.Table]:
 class _Options(argparse.Namespace):
     json: bool = False
     port: int = PORT
+    once: Callable[[], str | None] | None = (
+        None  # login.pair or login.forget (spec 372)
+    )
 
 
 def main(args: list[str]) -> int:
     """Serve the board on 127.0.0.1, or print its snapshot once with --json."""
     parser = argparse.ArgumentParser(prog="rudnik board")
-    _ = parser.add_argument(
-        "--json", action="store_true", help="print the snapshot once"
-    )
+    _ = parser.add_argument("--json", action="store_true", help="print the snapshot")
     _ = parser.add_argument("--port", type=int, default=PORT)
+    for flag, once in (("--pair", login.pair), ("--forget", login.forget)):
+        _ = parser.add_argument(flag, dest="once", action="store_const", const=once)
     got = parser.parse_args(args, namespace=_Options())
-    if got.json:
-        print(json.dumps(snapshot({})))
+    if got.json or got.once:
+        print((got.once() if got.once else json.dumps(snapshot({}))) or "forgotten")
         return 0
     try:
+        if serving := tls.serving():  # checked before anything listens
+            secure = ThreadingHTTPServer(serving[0], _handler(_Board(), secure=True))
+            # a thread a client; server side, each accepted socket shakes hands on its first read, under the timeout
+            secure.socket = serving[1].wrap_socket(secure.socket, True, False)
+            threading.Thread(target=secure.serve_forever, daemon=True).start()
         server = HTTPServer((LOOPBACK, got.port), _handler(_Board()))
     except OSError as err:
-        raise cli.Refused(
-            f"board: cannot listen on {LOOPBACK}:{got.port}: {err}"
-        ) from err
+        raise cli.Refused(f"board: cannot listen: {err}") from err
     with server:
         server.serve_forever()
     return 0
@@ -415,17 +423,6 @@ def _line(line: str, specs: dict[str, list[str]], under: str = "") -> conf.Table
     return shown | {"asks": _asks(line, under)}
 
 
-def _names() -> list[str]:
-    """The names config.toml's `[board] names` lets the board answer to besides the loopback ones (spec 313)."""
-    found = conf.load().get("board")
-    names = found.get("names") if conf.is_table(found) else None
-    return (
-        [each for each in names if isinstance(each, str)]
-        if isinstance(names, list)
-        else []
-    )
-
-
 class _Board:
     """The snapshot as served, read again at most every READ_EVERY_SECONDS: the server answers one request at a time, so
     pages that ask together share one read."""
@@ -441,7 +438,7 @@ class _Board:
         self.body: bytes = b""
         self.etag: str = ""
         self.read_at: float = -math.inf
-        self.names: tuple[str, ...] = (LOOPBACK, "localhost", *_names())
+        self.names: tuple[str, ...] = (LOOPBACK, "localhost", *tls.names())
 
     def read(self) -> None:
         if time.monotonic() - self.read_at < READ_EVERY_SECONDS:
@@ -460,12 +457,12 @@ def _said(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and value != "" and "\0" not in value
 
 
-def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
+def _handler(board: _Board, secure: bool = False) -> type[BaseHTTPRequestHandler]:
     """GET / is the page, GET /manifest.webmanifest its web app (spec 257), GET /sw.js its service worker (spec 322),
     GET /feature/<project>/<spec> a feature's records (spec 282), GET /board.json the snapshot (304 when its ETag is
     asked again), any other path 404; POST /retry, /stop, /note, /withdraw and /reject with the token run the verb
     (specs 228, 256), /answer the answer (spec 240), /look a look (spec 269), /push/subscribe keeps a phone's push
-    subscription (spec 322); else 405. A Host not local: 403."""
+    subscription (spec 322); else 405. A Host not local: 403. On the https listener, a login first (spec 372)."""
 
     class Page(BaseHTTPRequestHandler):
         timeout = 5  # seconds: a body shorter than its length cannot hold the one-request server
@@ -533,6 +530,29 @@ def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
         def _local(self) -> bool:
             return self.headers.get("Host", "").split(":")[0] in board.names
 
+        def parse_request(self) -> bool:
+            return super().parse_request() and not (self._local() and self._gated())
+
+        def _gated(self) -> bool:
+            """On the https listener: the login, and a request without a live session sent to it or refused."""
+            asked = (self.command, self.path)
+            if not secure or asked in (("GET", MANIFEST), ("GET", WORKER)):
+                return False
+            if asked == ("GET", "/login"):
+                self._send(200, login.PAGE, PAGE)
+            elif asked == ("POST", "/login"):
+                if made := login.login(self._sent().get("code")):
+                    self._send(303, b"", Location="/", Set_Cookie=made)
+                else:
+                    self._send(403, b"no such code\n")
+            elif login.valid(self.headers.get("Cookie", "")):
+                return False
+            elif asked == ("GET", "/"):
+                self._send(303, b"", Location="/login")
+            else:
+                self._send(401, b"log in first\n")
+            return True
+
         def _answer(self) -> None:
             sent = self._sent()
             keys = ("spec", "line", "asks", "answer")
@@ -579,9 +599,10 @@ def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
                 raise AttributeError(name)
             return lambda: self._send(405 if self._local() else 403, b"not allowed\n")
 
-        def _send(self, status: int, body: bytes, kind: str = TEXT) -> None:
+        def _send(self, status: int, body: bytes, kind: str = TEXT, **h: str) -> None:
             self.send_response(status)
-            self.send_header("Content-Type", kind)
+            for name, value in {"Content_Type": kind, **h}.items():
+                self.send_header(name.replace("_", "-"), value)
             if self.path == "/board.json" and status in (200, 304):
                 self.send_header("ETag", board.etag)
             self.send_header("Content-Length", str(len(body)))
