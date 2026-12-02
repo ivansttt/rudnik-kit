@@ -6,24 +6,19 @@ that dies in a start leaves a record, never a running cut with none. With no PLA
 """
 
 import json
-import subprocess
 from pathlib import Path
 
-from rudnik import conf, loop, order, plan, project, split
+from rudnik import children, conf, order, plan, project, split, take
 
 RECORD = "cut"
 CUT_LOG = "cut.log"
 DONE_BOX = "- [x] "
 MARK_HEAD, MARK_TAIL = "<!-- spec ", "-->"
 
-# Every cut child this process started and has not reaped.
-_started: list[subprocess.Popen[bytes]] = []
-
 
 def tick(name: str) -> None:
-    """Reap the cuts that exited; then, with a PLAN.md on main, start a cut when one is due and tick the lines
-    whose specs landed. A `ps` that fails starts no cut and raises, after the lines are ticked."""
-    _started[:] = [child for child in _started if child.poll() is None]
+    """With a PLAN.md on main, start a cut when one is due and tick the lines whose specs landed. A `ps` that fails
+    starts no cut and raises, after the lines are ticked."""
     text = project.show(name, plan.PLAN)
     if text is None and split.due(name) is None:
         return
@@ -38,14 +33,14 @@ def _cut(name: str, text: str) -> None:
     """Start `rudnik plan <project>` when the plan has a line to cut, a slot is free, two families are here and no
     cut of the project runs: the record read, the plan read again, the start and the record written under one lock."""
     due = plan.first_line(text) is not None or split.due(name) is not None
-    if not due or loop.free_slots(name) <= 0:
+    if not due or take.free_slots(name) <= 0:
         return
-    if not loop.two_families():
+    if not take.two_families():
         return
     record = conf.state_dir() / name / RECORD
     record.parent.mkdir(parents=True, exist_ok=True)
     with conf.locked(record):
-        listing = loop.ps_listing()
+        listing = children.ps_listing()
         # read again after the listing: a cut that ended since `tick` read the plan left its mark in origin/main
         fresh = project.show(name, plan.PLAN)
         line = None if fresh is None else plan.first_line(fresh)
@@ -53,7 +48,7 @@ def _cut(name: str, text: str) -> None:
             _start(name, record)
 
 
-def _runs(name: str, record: Path, listing: loop.Listing) -> bool:
+def _runs(name: str, record: Path, listing: children.Listing) -> bool:
     """Whether the project's cut runs, by its record: a cut that ended loses its record, nothing signalled; a start
     whose pid was never written and that still runs gains its pid and start time."""
     try:
@@ -62,8 +57,8 @@ def _runs(name: str, record: Path, listing: loop.Listing) -> bool:
         return False
     pid, lstart = _named(text)
     if pid is not None:
-        state, started, _ = listing.get(pid, (loop.ZOMBIE, "", ""))
-        if not state.startswith(loop.ZOMBIE) and started.split() == lstart.split():
+        state, started, _ = listing.get(pid, (children.ZOMBIE, "", ""))
+        if not state.startswith(children.ZOMBIE) and started.split() == lstart.split():
             return True
         record.unlink()
         return False
@@ -71,7 +66,7 @@ def _runs(name: str, record: Path, listing: loop.Listing) -> bool:
     found = (
         each
         for each, (state, _, command) in listing.items()
-        if command.endswith(tail) and not state.startswith(loop.ZOMBIE)
+        if command.endswith(tail) and not state.startswith(children.ZOMBIE)
     )
     cut = next(found, None)
     if cut is None:
@@ -98,25 +93,18 @@ def _named(text: bytes) -> tuple[int | None, str]:
 
 def _start(name: str, record: Path) -> None:
     conf.write_atomic(record, json.dumps({"starting": True}))
-    with (record.parent / CUT_LOG).open("ab") as log:
-        child = subprocess.Popen(
-            ["rudnik", "plan", name],
-            cwd=record.parent,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    _started.append(child)
+    child = children.start(
+        ["rudnik", "plan", name], record.parent, record.parent / CUT_LOG
+    )
     try:
-        listing = loop.ps_listing()
-    except loop.Cannot:
+        listing = children.ps_listing()
+    except children.Cannot:
         # The record stays `starting`: the next tick finds the child by its command line.
         return
     _write(record, child.pid, listing)
 
 
-def _write(record: Path, pid: int, listing: loop.Listing) -> None:
+def _write(record: Path, pid: int, listing: children.Listing) -> None:
     started = listing.get(pid, ("", "", ""))[1]
     conf.write_atomic(record, json.dumps({"pid": pid, "lstart": started}))
 

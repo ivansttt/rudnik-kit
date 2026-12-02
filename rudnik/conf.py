@@ -130,6 +130,25 @@ def load() -> Table:
     return merge(found(), mine())
 
 
+def limit(*path: str, default: float | None = None) -> float:
+    """The number above 0 at limits.<path>, default when unset; a value or a table that is not one refuses (spec 358)."""
+    value: object = load()
+    for key in ("limits", *path):
+        if value is not None:  # a value where a table belongs becomes "", refused below
+            value = value.get(key) if is_table(value) else ""
+    if value is None and default is not None:
+        return default
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not 0 < value < math.inf  # nan and inf are not numbers above 0
+    ):
+        raise cli.Refused(
+            f"{mine_path()}: limits.{'.'.join(path)} is not a positive number"
+        )
+    return value
+
+
 def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
     """Write beside path and rename over it, so a reader sees the old file or the new one."""
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")

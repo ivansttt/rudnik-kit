@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from fnmatch import fnmatch
 from pathlib import Path
 
-from rudnik import cli, conf, feature, gate, project
+from rudnik import cli, conf, detect, feature, project
 
 from . import NAME, parts, reach
 
@@ -29,7 +29,7 @@ Check = Callable[[Sequence[str]], str]
 
 def taken_seconds() -> float:
     """How long a taken part may go unanswered: the gate's own minutes, read as rudnik/gate.py reads them."""
-    return gate._minutes() * 60  # pyright: ignore[reportPrivateUsage]  # the one reading of limits.gate.minutes
+    return conf.limit("gate", "minutes", default=detect.GATE_MINUTES) * 60
 
 
 def run(name: str, spec: str, merge: str, base: str, check: Check) -> str:

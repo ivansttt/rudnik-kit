@@ -131,8 +131,20 @@ def choices(
             continue
         seat = seats[name]
         picked.append(Choice(name, model(role, name, seat), _family(seat)))
-    low = {name for name, share in left.items() if share < reserve}
-    return sorted(picked, key=lambda choice: choice.seat in low)
+    low = {name for name, share in left.items() if under(share, reserve)}
+    # The owner's own seat (`[seats.<name>] owner = true`) is tried last (spec 319).
+    return sorted(
+        picked,
+        key=lambda choice: (
+            seats[choice.seat].get("owner") is True,
+            choice.seat in low,
+        ),
+    )
+
+
+def under(share: float, reserve: float = DEFAULT_RESERVE) -> bool:
+    """A share under the reserve; rounded, for 80 % used reads as 0.19999999999999996 left (spec 319)."""
+    return round(share, 6) < reserve
 
 
 def _families(seats: Seats) -> set[str]:

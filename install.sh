@@ -4,9 +4,10 @@
 # usage: install.sh [--dry-run | --yes [--join <git url>...]]; --yes goes on to init, so it asks nothing.
 # --join joins the box to the fleet: uv installs every plug-in of the checkout beside the kit, then the
 # installed rudnik add <url> --yes for each url and rudnik service install follow doctor; any failure stops it.
+# Under --join, before doctor: loginctl enable-linger "$USER" when loginctl says the user does not linger (spec 331).
 # No `set -e`: each step reads the exit code of the command it ran. Only builtins besides uv, pipx, the
-# installed rudnik (init, doctor, add, service) and the probes of python3, git, podman and docker, so a PATH
-# holding nothing else runs it.
+# installed rudnik (init, doctor, add, service), loginctl and the probes of python3, git, podman and docker, so
+# a PATH holding nothing else runs it.
 
 newline='
 '
@@ -51,6 +52,7 @@ if [ "$mode" = --dry-run ]; then
     "2. install $checkout with uv tool install --force, else pipx install --force" \
     "3. run <installer's bin dir>/rudnik init, then rudnik doctor" \
     "4. only with --yes --join <git url>...: step 2 needs uv and adds --with $checkout/plugins/<name> for each plug-in," \
+    '   step 3 runs loginctl enable-linger before doctor when lingering is off,' \
     '   then rudnik add <git url> --yes for each url in order, then rudnik service install; a failure stops the run'
   exit 0
 fi
@@ -219,6 +221,12 @@ if [ "$code" -ne 0 ] && [ -z "$urls" ]; then
   exit "$code"
 fi
 if [ "$code" -eq 0 ]; then
+  # Doctor misses linger and service install refuses until the user lingers. Without sudo (spec 069): where
+  # polkit refuses, doctor's miss names the sudo fix and stops the run.
+  if [ -n "$urls" ] && command -v loginctl >/dev/null 2>&1 &&
+    [ "$(loginctl show-user "$USER" --property=Linger --value 2>/dev/null)" != yes ]; then
+    loginctl enable-linger "$USER"
+  fi
   "$rudnik" doctor
   code=$?
 fi

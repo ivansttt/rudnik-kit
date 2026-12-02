@@ -1,0 +1,26 @@
+records cbaf1e11019bce96ccc1dfe9209d66f1f53c071b
+tests/test_add.py  its record names tests/grants/340-the-default-image-has-ps-so-the-kits-own-check-passes-in-it.txt
+tests/test_board.py  its record names rudnik/image.py
+tests/test_board_answer.py  its record names rudnik/image.py
+tests/test_board_health.py  its record names rudnik/image.py
+tests/test_board_tools.py  its record names rudnik/image.py
+tests/test_demo.py  its record names tests/grants/340-the-default-image-has-ps-so-the-kits-own-check-passes-in-it.txt
+tests/test_doctor.py  its record names rudnik/image.py
+tests/test_doctor_misses.py  its record names rudnik/image.py
+tests/test_image.py  the spec names it
+tests/test_image_edges.py  its record names rudnik/image.py
+tests/test_lock.py  its record names tests/grants/340-the-default-image-has-ps-so-the-kits-own-check-passes-in-it.txt
+tests/test_lock_freeze.py  its record names tests/grants/340-the-default-image-has-ps-so-the-kits-own-check-passes-in-it.txt
+tests/test_module_budget.py  its record names rudnik/image.py
+tests/test_plugins_skipped.py  its record names rudnik/image.py
+tests/test_readme.py  its record names rudnik/image.py
+tests/test_rehearse.py  its record names rudnik/image.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/image.py
+tests/test_remove.py  its record names rudnik/image.py
+tests/test_report.py  its record names rudnik/image.py
+tests/test_sandbox.py  its record names rudnik/image.py
+tests/test_service.py  its record names rudnik/image.py
+tests/test_service_mac.py  its record names rudnik/image.py
+tests/test_settings.py  its record names rudnik/image.py
+tests/test_workers_spread.py  its record names tests/grants/340-the-default-image-has-ps-so-the-kits-own-check-passes-in-it.txt
+tests/test_wsl.py  its record names rudnik/image.py

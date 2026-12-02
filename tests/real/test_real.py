@@ -27,11 +27,12 @@ import kit  # pyright: ignore[reportImplicitRelativeImport]
 from rudnik import (
     build,
     call,
+    children,
     conf,
     creds,
     feature,
     gate,
-    loop,
+    mounts,
     order,
     project,
     sandbox,
@@ -193,7 +194,7 @@ def test_the_demo_lands_in_the_default_image_and_no_container_outlives_its_call(
         found = conf.found()
         tag = found.get("image")
         assert (
-            isinstance(tag, str) and found.get("image_from") == sandbox.DEFAULT_BASE
+            isinstance(tag, str) and found.get("image_from") == mounts.DEFAULT_BASE
         ), found
         image = box.image_id(tag)
         done = box.rudnik("doctor", timeout=900)
@@ -308,7 +309,7 @@ def test_the_demo_lands_in_the_default_image_and_no_container_outlives_its_call(
         assert len(_lines(tree / "alive")) == len(alive)
         assert _logins_in(homes) == []
 
-        # A builder that never answers, its child started by a tick, ended by loop.end: nothing of it goes on.
+        # A builder that never answers, its child started by a tick, ended by children.end: nothing of it goes on.
         named: list[str] = []
 
         def stall(read: Callable[[str], str | None]) -> dict[str, str]:
@@ -334,7 +335,7 @@ def test_the_demo_lands_in_the_default_image_and_no_container_outlives_its_call(
                 and box.running_on(f.tree)
             ):
                 break
-        loop.end(f, f.status.get("child"))
+        children.end(f, f.status.get("child"))
         assert box.containers() == []
         count = len(_lines(f.tree / "alive"))
         time.sleep(3)

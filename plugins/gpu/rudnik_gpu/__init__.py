@@ -3,7 +3,7 @@
 Install it beside the core: `uv tool install --force <checkout> --with <checkout>/plugins/gpu`.
 """
 
-from rudnik import conf, project, sandbox, spec
+from rudnik import conf, mounts, project, spec
 
 KNOWN = ("gpu", "wsl")
 
@@ -43,7 +43,7 @@ def _has() -> set[str]:
     found = conf.found().get("machine")
     machine = found if conf.is_table(found) else {}
     has: set[str] = set()
-    if sandbox.gives_gpu():
+    if mounts.gives_gpu():
         has.add("gpu")
     if machine.get("wsl") is True:
         has.add("wsl")

@@ -31,7 +31,7 @@ for path in (HERE, ROOT):
 
 import kit
 
-from rudnik import cli, conf, feature, loop, project
+from rudnik import children, cli, conf, feature, project
 
 TICKS = "rudnik.ticks"
 SPEC = "200-a-spread-spec"
@@ -312,8 +312,8 @@ def _an_idle_box_answers_the_far_half(walk: Walk, merge: str) -> None:
     pid = int((folder / "child").read_text(encoding="utf-8").split()[0])
     deadline = time.monotonic() + WAIT_SECONDS
     while (
-        state := loop.ps_listing().get(pid, ("", "", ""))[0]
-    ) and not state.startswith(loop.ZOMBIE):
+        state := children.ps_listing().get(pid, ("", "", ""))[0]
+    ) and not state.startswith(children.ZOMBIE):
         assert time.monotonic() < deadline, ("its child's exit", state)
         time.sleep(0.2)
     log = (folder / x / "gate.log").read_text(encoding="utf-8")

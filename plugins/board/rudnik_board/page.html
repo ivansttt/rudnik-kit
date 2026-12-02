@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rudnik board</title><meta name="rudnik-token" content="RUDNIK_TOKEN">
+<meta name="rudnik-vapid" content="RUDNIK_VAPID">
 <link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1565c0">
 <style>
   :root { --done: #2e7d32; --not-started: #78909c; --needs-you: #c62828; --waiting: #ef8f00; --working: #1565c0; --held: #6a1b9a; }
@@ -99,4 +100,10 @@ async function refresh() {
 }
 refresh();
 setInterval(refresh, 5000);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");  // spec 322
+// A tap on "phone alerts" subscribes this phone with the board's VAPID key and keeps it on the box (spec 364).
+const vapid = Uint8Array.from(atob(document.querySelector('meta[name="rudnik-vapid"]').content.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+const subscribe = async () => (await Notification.requestPermission()) === "granted" ? post("/push/subscribe",
+  (await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapid })).toJSON()) : alert("notifications are not allowed");
+if ("serviceWorker" in navigator && "PushManager" in window) document.body.prepend(Object.assign(el("button", "phone alerts"), { onclick: () => subscribe().catch(alert) }));
 </script></body></html>

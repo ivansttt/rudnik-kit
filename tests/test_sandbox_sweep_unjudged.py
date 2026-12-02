@@ -24,7 +24,7 @@ from test_sandbox_sweep import (
     _tree,
 )
 
-from rudnik import sandbox
+from rudnik import sandbox, sweep
 
 # The locked file's fixture, the kit's home on a fake podman, made this module's so its tests can take it.
 box = test_sandbox_sweep.box
@@ -101,7 +101,7 @@ def test_docker_s_listing_is_read_whole_and_one_it_cannot_read_ends_nothing() ->
     tab, vertical = json.dumps(f"{gone}\t"), json.dumps(f"{gone}\v")
     listing = f'"rudnik-gate-a"\t{json.dumps(gone)}\n"rudnik-gate-b"\t{vertical}\n'
 
-    assert sandbox._owners("docker", listing) == [  # pyright: ignore[reportPrivateUsage]
+    assert sweep.owners("docker", listing) == [
         ("rudnik-gate-a", gone),
         ("rudnik-gate-b", f"{gone}\v"),
     ]
@@ -111,4 +111,4 @@ def test_docker_s_listing_is_read_whole_and_one_it_cannot_read_ends_nothing() ->
         '"rudnik-gate-a"\n',
     ):
         with pytest.raises(sandbox.Cannot, match="cannot read"):
-            _ = sandbox._owners("docker", unreadable)  # pyright: ignore[reportPrivateUsage]
+            _ = sweep.owners("docker", unreadable)

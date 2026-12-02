@@ -68,15 +68,15 @@ source of yours produces, and a feature goes round review for days (02-mesh-chec
 - outputs: report.json, read by spec NN
 
 ## Files
-The paths this spec is expected to change, one per line, globs allowed. The
+The paths this spec is expected to change, one `- ` bullet per line, globs allowed. The
 reviewers read them as the footprint the change promised; a branch that reaches further says why
 in its commit. `-` means "anywhere".
 What a test loads (a capture scene, a stage, a fixture) lives in that test's own folder, beside it.
 In Godot that is `godot/test/<feature>/<name>_capture.tscn` next to `test_<name>.gd`.
-src/thing.py
-tests/test_thing.py
+- src/thing.py
+- tests/test_thing.py
 ## Depends on
-NN-other          # or: -
+- NN-other          # or: -
 # Every spec whose OUTPUT a box here needs; this one starts after it lands. A box that needs
 # another spec's output does one of three things:
 #   name that spec here, or a spec that names it here: the chain is followed;

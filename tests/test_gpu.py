@@ -136,7 +136,7 @@ def test_a_spec_that_needs_a_gpu_waits_for_a_box_that_has_one(
     tick()
     waits(gpu, wsl)
     assert box.records(gpu, "take") == []
-    assert "--device=/dev/dri" in mounts._gpu("podman", conf.load())  # pyright: ignore[reportPrivateUsage]
+    assert "--device=/dev/dri" in mounts.gpu("podman", conf.load())
 
     # A found NVIDIA gpu with a CDI file naming nvidia.com/gpu under the root: the next tick takes it.
     root("nvidia", "etc/cdi/nvidia.yaml")

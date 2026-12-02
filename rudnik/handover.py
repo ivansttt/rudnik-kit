@@ -13,7 +13,6 @@ from rudnik import cli, feature, project, sandbox
 
 SETUP_SECONDS = 900
 BUNDLE_CAP_BYTES = 268435456  # 256 MiB
-GIT_SECONDS = 120
 TREE_GIT_SECONDS = 600
 IN_BUNDLE = "in.bundle"
 OUT_BUNDLE = "out.bundle"
@@ -248,14 +247,8 @@ def _repo_git(f: feature.Feature, *args: str) -> subprocess.CompletedProcess[str
     Git's paths and files are bytes: one that is not UTF-8 is read as U+FFFD, never raised on. Everything the host
     matches in the output (shas, ref names, digits, tabs, NULs, test-file markers) is ASCII.
     """
-    return subprocess.run(
-        ["git", "--git-dir", str(f.repo), *args],
-        cwd=f.work,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-        timeout=GIT_SECONDS,
+    return project.run(
+        None, "--git-dir", str(f.repo), *args, cwd=f.work, errors="replace"
     )
 
 

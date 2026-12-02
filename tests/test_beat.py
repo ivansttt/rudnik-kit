@@ -43,7 +43,7 @@ from test_loop import (  # pyright: ignore[reportImplicitRelativeImport]
 )
 from test_steps import VENDOR_PREFIXES  # pyright: ignore[reportImplicitRelativeImport]
 
-from rudnik import conf, feature, loop, order
+from rudnik import conf, feature, loop, order, stops
 from rudnik.ticks import beat
 
 FIRST = "001-the-first-feature"
@@ -511,7 +511,7 @@ def test_a_tick_that_overlaps_the_first_after_sleep_frees_no_unnamed_claim(
                 tick_bs[0].join(timeout=8)
 
         with b.use():
-            monkeypatch.setattr(loop, "BOX", b.box)
+            monkeypatch.setattr(stops, "BOX", b.box)
             monkeypatch.setattr(conf, "write_atomic", writing)
             monkeypatch.setattr(conf, "locked", pausing)
             beat.tick(b.name)
@@ -572,7 +572,7 @@ def test_a_tick_of_another_process_in_that_gap_frees_no_unnamed_claim(
                 said.append(b.tick())
 
         with b.use():
-            monkeypatch.setattr(loop, "BOX", b.box)
+            monkeypatch.setattr(stops, "BOX", b.box)
             monkeypatch.setattr(conf, "locked", pausing)
             beat.tick(b.name)
             monkeypatch.setattr(conf, "locked", locked)

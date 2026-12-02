@@ -31,7 +31,7 @@ for path in (ROOT, HERE):
 import kit
 from test_sandbox import PROXY_PORT, REGISTRIES, Runtime, _egress, _proxies
 
-from rudnik import call, cli, conf, feature, loop, sandbox, seats, vendors
+from rudnik import call, children, cli, conf, feature, sandbox, seats, vendors
 
 # Imported at the top, so the gate's load records name rudnik/creds.py.
 try:
@@ -375,7 +375,7 @@ def test_each_call_gets_one_seats_login_in_a_home_that_keeps_none(
     assert _logins(homes) == []
     assert host_login.read_bytes() == host_bytes, "the host's own login was changed"
 
-    # A builder killed by loop.end inside its box: end removes the login it left, and nothing else of its homes.
+    # A builder killed by children.end inside its box: end removes the login it left, and nothing else of its homes.
     f = feature.Feature("rudnik", "079-killed")
     f.homes.mkdir(parents=True)
     script = tmp_path / "killed.py"
@@ -410,7 +410,7 @@ def test_each_call_gets_one_seats_login_in_a_home_that_keeps_none(
         _ = (left_stuck / ".codex" / "sessions" / "old.jsonl").write_bytes(b"old\n")
         left_held = _tree(left_stuck)
 
-        loop.end(f, {"pid": child.pid})
+        children.end(f, {"pid": child.pid})
     finally:
         if child.poll() is None:
             child.kill()

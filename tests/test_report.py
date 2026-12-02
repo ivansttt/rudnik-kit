@@ -54,12 +54,14 @@ from rudnik import (
     detect,
     feature,
     gate,
+    ledger,
     loop,
     order,
     project,
     quota,
     review,
     seats,
+    stops,
 )
 from rudnik.verbs import doctor
 from rudnik.verbs.version import declared_version
@@ -88,7 +90,7 @@ PUNCTUATION = string.punctuation + "–—·…“”‘’"
 NUMBER = re.compile(r"\d+(?:[.,:/-]\d+)*")
 PARTS = re.compile(r"[^0-9a-z]+")
 # Words of the ledger: a line that holds one is about a spec or a stop, and two reports of one ledger agree on it.
-LEDGER_WORDS = {"spec", "rounds", *loop.WAITS, *loop.STOPS}
+LEDGER_WORDS = {"spec", "rounds", *ledger.WAITS, *ledger.STOPS}
 
 # The markers, one a source. Each is a word no report of the kit's own words can hold.
 BOX_WORD = "qxboxname"
@@ -467,7 +469,7 @@ def test_a_private_word_planted_in_every_source_reaches_no_report(
     home = tmp_path / HOME_WORD
     home.mkdir()
     monkeypatch.setattr(socket, "gethostname", lambda: BOX_WORD)
-    monkeypatch.setattr(loop, "BOX", BOX_WORD)
+    monkeypatch.setattr(stops, "BOX", BOX_WORD)
     read = detect._text  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(
         detect,

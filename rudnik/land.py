@@ -4,18 +4,15 @@ No lock and no queue: the landing commit's first parent is the `main` whose orde
 that moved in between refuses the push.
 """
 
-import os
 import re
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from rudnik import cli, conf, feature, gate, order, project
+from rudnik import cli, conf, feature, order, project
 from rudnik.ledger import CAPS
 
-GIT_SECONDS = 120
-IDENTITY = gate.MERGE_IDENTITY
 SHORT = 12
 # One `git log -z` record: hash, parents and subject are one line each (git folds a subject to one), then the
 # Branch-Commit trailers as git reads them on one line (\x01 between them), then the trailer block as written, last.
@@ -111,11 +108,15 @@ def _turn(f: feature.Feature, at: At, answer: str) -> str:
     if (own is None) != (answer[:5] == "moved" and turns == 1):
         return answer
     repo, says = project.main(f.project), "free" if own else f"lease {f.spec}"
-    made = _out(repo, "commit-tree", f"{at[2]}^{{tree}}", "-m", says, env=IDENTITY)
+    made = _out(
+        repo, "commit-tree", f"{at[2]}^{{tree}}", "-m", says, env=project.IDENTITY
+    )
     with f.hold() as status:
         status["lease"] = own or made
     lease = f"--force-with-lease={LANDING}:{at[3]}"
-    pushed = _git(repo, "push", "-q", lease, at[0], f"{made}:{LANDING}", env=at[1])
+    pushed = project.run(
+        repo, "push", "-q", lease, at[0], f"{made}:{LANDING}", env=at[1]
+    )
     now, held = (made, None) if not pushed.returncode else _read(f, *at[:2])
     if not own and now == made:
         return answer
@@ -129,7 +130,7 @@ def _turn(f: feature.Feature, at: At, answer: str) -> str:
 
 def _found_again(f: feature.Feature, main: str, head: str) -> str | None:
     """The commit on main's first-parent line that is this head's landing, or None."""
-    listed = _raw(
+    listed = project.raw(
         project.main(f.project),
         *("log", "-z", "--first-parent", "--fixed-strings"),
         *(f"--grep=Branch-Commit: {head}", f"--format={FOUND_FORMAT}", main),
@@ -169,7 +170,9 @@ def _only_head_trailers(read: str, written: str, head: str) -> bool:
 
 
 def _order_line(f: feature.Feature, commit: str) -> list[str] | None:
-    shown = _raw(project.main(f.project), "cat-file", "blob", f"{commit}:{order.ORDER}")
+    shown = project.raw(
+        project.main(f.project), "cat-file", "blob", f"{commit}:{order.ORDER}"
+    )
     if shown.returncode != 0:
         return None
     return order.Order(_text(shown.stdout)).specs().get(f.spec)
@@ -210,7 +213,7 @@ def left(f: feature.Feature, said: str) -> bool:
 def _commit(f: feature.Feature, status: feature.Status, main: str, head: str) -> str:
     """The landing commit in f.repo: the gate's merge tree with main's order line landed, and
     the spec of the findings it leaves (`left`) added; order.Lost when not ours."""
-    shown = _raw(f.repo, "cat-file", "blob", f"{main}:{order.ORDER}")
+    shown = project.raw(f.repo, "cat-file", "blob", f"{main}:{order.ORDER}")
     if shown.returncode != 0:
         raise cli.Refused(f"{main} in {f.repo} has no {order.ORDER}")
     line = order.Order(_text(shown.stdout))
@@ -232,7 +235,9 @@ def _commit(f: feature.Feature, status: feature.Status, main: str, head: str) ->
         index = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
         _ = _out(f.repo, "read-tree", f"{gated.get('merge')}^{{tree}}", env=index)
         for path, text in files.items():
-            written = _raw(f.repo, "hash-object", "-w", "--stdin", stdin=_bytes(text))
+            written = project.raw(
+                f.repo, "hash-object", "-w", "--stdin", stdin=_bytes(text)
+            )
             if written.returncode != 0:
                 raise cli.Refused(f"git hash-object: {_text(written.stderr)}")
             entry = f"100644,{_text(written.stdout).strip()},{path}"
@@ -251,7 +256,7 @@ def _commit(f: feature.Feature, status: feature.Status, main: str, head: str) ->
     return _out(
         f.repo,
         *("commit-tree", tree, "-p", main, "-p", head, "-m", message),
-        env=gate.MERGE_IDENTITY,
+        env=project.IDENTITY,
     )
 
 
@@ -261,8 +266,10 @@ def _push(f: feature.Feature, at: At, commit: str, head: str) -> str | None:
     The lease, not the fast-forward, says main has not moved: a main moved to the head is an ancestor of commit too.
     A refused atomic push names every ref, so the landing ref read again says whether a lease stands (186)."""
     url, env, main, seen = at
-    free = _out(f.repo, "commit-tree", f"{main}^{{tree}}", "-m", "free", env=IDENTITY)
-    pushed = _git(
+    free = _out(
+        f.repo, "commit-tree", f"{main}^{{tree}}", "-m", "free", env=project.IDENTITY
+    )
+    pushed = project.run(
         f.repo,
         *("push", "--porcelain", "--atomic", url, f"{commit}:refs/heads/main"),
         *(f"--force-with-lease=refs/heads/main:{main}", f"{free}:{LANDING}"),
@@ -322,39 +329,12 @@ def _bytes(text: str) -> bytes:
     return text.encode("utf-8", errors="surrogateescape")
 
 
-def _raw(
-    repo: Path, *args: str, stdin: bytes | None = None
-) -> subprocess.CompletedProcess[bytes]:
-    """Git in repo in bytes both ways."""
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        input=stdin,
-        capture_output=True,
-        check=False,
-        timeout=GIT_SECONDS,
-    )
-
-
-def _git(
-    repo: Path, *args: str, env: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
-    """Git in repo; env, when given, over this process's environment."""
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        env=None if env is None else {**os.environ, **env},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=GIT_SECONDS,
-    )
-
-
 def _out(
     repo: Path,
     *args: str,
     env: dict[str, str] | None = None,
 ) -> str:
-    done = _git(repo, *args, env=env)
+    done = project.run(repo, *args, env=env)
     if done.returncode != 0:
         raise cli.Refused(f"git {args[0]} in {repo}: {cli.one_line(done.stderr)}")
     return done.stdout.strip()

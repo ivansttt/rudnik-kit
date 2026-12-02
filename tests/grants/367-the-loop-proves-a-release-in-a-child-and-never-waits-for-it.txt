@@ -1,0 +1,1 @@
+rudnik +3 a child started in a folder of its own is given RUDNIK_STATE and RUDNIK_CONFIG absolute

@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from rudnik import reach
+from rudnik import detect, reach
 
 ROOT = Path(__file__).resolve().parents[1]
 WALKS = {
@@ -30,6 +30,7 @@ NAMING = (
     "FLEET_ONLY",
     "RUDNIK_ONLY",
     "PYTEST_XDIST_AUTO_NUM_WORKERS",
+    "RUDNIK_MACHINE_ROOT",
 )
 
 
@@ -121,14 +122,34 @@ def test_just_real_runs_the_real_suite_and_check_leaves_it_out(tmp_path: Path) -
 
     # Its workers: half the cores this process may run on, at least one (the affinity set, which OMP_NUM_THREADS does not
     # narrow), so each unit's loop, its children and its fakes have a core to run on; the gate's own share, when it names one.
+    # A machine folder with no cgroup in it keeps this box's own cpu.max out (spec 351).
+    machine = tmp_path / "machine"
+    machine.mkdir()
+    bare = {"RUDNIK_MACHINE_ROOT": str(machine)}
     half = str(max(1, len(os.sched_getaffinity(0)) // 2))
     for named, workers in (
-        ({}, half),
-        ({"OMP_NUM_THREADS": "1"}, half),
-        ({"PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}, "auto"),
+        (bare, half),
+        ({**bare, "OMP_NUM_THREADS": "1"}, half),
+        ({**bare, "PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}, "auto"),
+        # No folder named: this box's own root, as detect counts its cores.
+        ({}, str(max(1, detect.cores(Path("/")) // 2))),
     ):
         [(_, args)], _ = _pytest(tmp_path, "check", 0, **named)
         assert args[args.index("-n") + 1] == workers, (named, workers, args)
+
+    # In a container its cgroup caps them (spec 351): half the fewer of the affinity set and cpu.max's quota over its period,
+    # as rudnik's detect reads it, at least one; `max` is no cap.
+    cgroup = machine / "sys" / "fs" / "cgroup"
+    cgroup.mkdir(parents=True)
+    affinity = len(os.sched_getaffinity(0))
+    for limit, workers in (
+        ("400000 100000\n", str(max(1, min(affinity, 4) // 2))),
+        ("50000 100000\n", "1"),
+        ("max 100000\n", half),
+    ):
+        _ = (cgroup / "cpu.max").write_text(limit, encoding="utf-8")
+        [(_, args)], _ = _pytest(tmp_path, "check", 0, **bare)
+        assert args[args.index("-n") + 1] == workers, (limit, workers, args)
 
     # Real units alone, under either name, as a directory, with a trailing slash or as a node: no pytest at all, no fallback to
     # the whole suite, two lines however many units (one naming them all in the order given, one saying `just real` runs them)

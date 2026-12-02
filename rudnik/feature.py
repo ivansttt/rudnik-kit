@@ -75,7 +75,18 @@ class Feature:
 
     def remove(self) -> None:
         """The landing's last step; a stopped feature is never removed."""
-        shutil.rmtree(self.folder)
+        remove_folder(self.folder)
+
+
+def remove_folder(folder: Path) -> None:
+    """folder removed whole, its read-only folders (a Go module cache in a home) made writable first (spec 362)."""
+    # os.walk enters the folder it starts at even when a link: a linked folder is left to rmtree, which refuses it
+    if not folder.is_symlink():
+        for root, folders, _ in os.walk(folder):
+            for name in folders:
+                if not (path := Path(root) / name).is_symlink():
+                    path.chmod(stat.S_IRWXU)
+    shutil.rmtree(folder)
 
 
 def _ledger(project_name: str) -> Path:
@@ -164,8 +175,16 @@ def features(project_name: str) -> list[Feature]:
     return [
         Feature(project_name, folder.name)
         for folder in sorted(root.iterdir())
-        if NAME.fullmatch(folder.name) and (folder / "work" / STATUS).is_file()
+        if NAME.fullmatch(folder.name) and _holds_status(folder)
     ]
+
+
+def _holds_status(folder: Path) -> bool:
+    """folder/work/status.json is a file; an entry that cannot be searched holds none (spec 363)."""
+    try:
+        return (folder / "work" / STATUS).is_file()
+    except OSError:
+        return False
 
 
 def handed(f: Feature, name: str, cap: int) -> bytes | None:

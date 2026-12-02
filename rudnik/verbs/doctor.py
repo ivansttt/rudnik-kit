@@ -256,9 +256,9 @@ def _image() -> Proof:
             with tempfile.TemporaryDirectory(dir=conf.state_dir()) as tree:
                 line = sandbox.command(["true"], Path(tree), "gate")
                 log = Path(tree) / "prepare.log"
-                env = sandbox._client_env({})  # pyright: ignore[reportPrivateUsage]
+                env = sandbox.client_env({})
                 # sandbox.run's spawner without run, whose sweep and end are the proof's alone:
-                code = sandbox._spawn(line, None, env, PREPARE_SECONDS, log)  # pyright: ignore[reportPrivateUsage]
+                code = sandbox.spawn(line, None, env, PREPARE_SECONDS, log)
                 said = _last_line(log.read_text(encoding="utf-8", errors="replace"))
             ran = OVERRAN if code == sandbox.TIMED_OUT else f"exited {code}: {said}"
             if code != 0:
@@ -320,6 +320,14 @@ def _seat(name: str, row: conf.Table, held: Pause | None) -> Proof:
         return True, f"{model} answered"
     if got.state == "quota" and got.rc is None:  # the door held it: no call is left
         return True, f"not called, {got.said}"
+    # Spent: paused as the loop's call pauses it, a fact and not a miss (spec 343).
+    if got.state == "quota":
+        now = time.time()
+        quota.pause(name, got.state, got.said, now, got.until)
+        held = quota.paused(now).get(name)  # None: the reset its words name has come
+        if held is None:
+            return True, "spent, its reset has come"
+        return True, f"spent, paused until {route.utc_at(held[0])}"
     fix = seats.relogin(name) if got.state == "login" else _last_line(got.said)
     return False, f"{got.state}: {row.get('need') or fix}"
 

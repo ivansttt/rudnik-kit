@@ -1,6 +1,6 @@
 [project]
 name = "rudnik"
-version = "0.2.2"
+version = "0.3.0"
 description = "A seat-aware runtime that turns a plan into landed features with the model seats a developer already has."
 readme = "README.md"
 license = "MIT"
@@ -23,7 +23,7 @@ Repository = "https://github.com/ivansttt/rudnik-kit"
 Issues = "https://github.com/ivansttt/rudnik-kit/issues"
 
 [dependency-groups]
-dev = ["pytest", "pytest-xdist", "ruff", "rust-just"]
+dev = ["pytest", "pytest-xdist", "ruff", "rust-just", "cryptography>=42"]
 
 [project.scripts]
 rudnik = "rudnik.cli:main"

@@ -47,7 +47,7 @@ HOOKS = (
     "pre-push", "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite",
     "post-index-change", "fsmonitor-watchman",
 )  # fmt: skip
-# The variable the kit's wrapper of sandbox._spawn gives every command it runs: the kind of sandbox it runs in.
+# The variable the kit's wrapper of sandbox.spawn gives every command it runs: the kind of sandbox it runs in.
 KIND_VARIABLE = "KIT_SANDBOX_KIND"
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
@@ -131,8 +131,8 @@ def _push(env: dict[str, str], remote: Path, work: Path, path: str, text: str) -
 
 
 class Watch:
-    """While a build call runs: every host process that runs git naming the tree outside sandbox._spawn is a fault,
-    every _spawn says its kind to what it runs, and a trap may leave a link at out.bundle after each run in the tree.
+    """While a build call runs: every host process that runs git naming the tree outside sandbox.spawn is a fault,
+    every spawn says its kind to what it runs, and a trap may leave a link at out.bundle after each run in the tree.
     """
 
     def __init__(self, tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,7 +143,7 @@ class Watch:
         self.faults: list[str] = []
         self.spawned: list[tuple[str, Path | None]] = []
         self.trap: Path | None = None
-        real_spawn = sandbox._spawn  # pyright: ignore[reportPrivateUsage]
+        real_spawn = sandbox.spawn
         watch = self
 
         def spawn(
@@ -178,7 +178,7 @@ class Watch:
                 watch.seen(args, options.get("cwd"), options.get("env"))
                 super().__init__(args, *rest, **options)
 
-        monkeypatch.setattr(sandbox, "_spawn", spawn)
+        monkeypatch.setattr(sandbox, "spawn", spawn)
         monkeypatch.setattr(subprocess, "Popen", Spy)
 
     def seen(self, args: object, cwd: object, env: object) -> None:

@@ -23,7 +23,7 @@ GRACE_SECONDS = 5
 POLL_SECONDS = 0.1
 SAID_TAIL_CHARS = 2000
 ARG_PROMPT_LIMIT_BYTES = 100 * 1024
-# XDG_RUNTIME_DIR: a boxed call's process is the runtime client, and rootless podman needs it (sandbox._client_env).
+# XDG_RUNTIME_DIR: a boxed call's process is the runtime client, and rootless podman needs it (sandbox.client_env).
 HOST_ENV = ("PATH", "HOME", "LANG", "XDG_RUNTIME_DIR")
 KEY_FIELD = "{key}"
 # Quota first: a spent plan often also says "rate limit".
@@ -153,7 +153,7 @@ def _signal(group: int, sig: signal.Signals) -> None:
         os.killpg(group, sig)
 
 
-def _group_runs(group: int) -> bool:
+def group_runs(group: int) -> bool:
     try:
         os.killpg(group, 0)
     except (ProcessLookupError, PermissionError):
@@ -165,7 +165,7 @@ def _end_group(proc: subprocess.Popen[bytes]) -> None:
     """TERM what is left of the call's process group, KILL it GRACE_SECONDS later."""
     _signal(proc.pid, signal.SIGTERM)
     deadline = time.monotonic() + GRACE_SECONDS
-    while _group_runs(proc.pid):
+    while group_runs(proc.pid):
         _ = proc.poll()  # reap the leader: a zombie still counts as a member
         if time.monotonic() >= deadline:
             _signal(proc.pid, signal.SIGKILL)

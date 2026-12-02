@@ -1,4 +1,4 @@
-"""How a feature waits and stops (specs 027, 62, 63, 65), out of loop.py (spec 128); loop.<name> still reaches each."""
+"""How a feature waits and stops (specs 027, 62, 63, 65), out of loop.py (spec 128)."""
 
 import re
 import shutil
@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from rudnik import conf, feature, order, project, role, route
+from rudnik import cli, conf, faults, feature, order, project, role, route
 from rudnik.children import end
 from rudnik.feature import Feature, Status
 from rudnik.ledger import CAPS, STOPS, WAIT_HOURS, WAITS
@@ -19,6 +19,9 @@ FIRST_BACKOFF_SECONDS = 30.0
 LAST_BACKOFF_SECONDS = 600.0
 # A capped turn of these goes to the planner once first, as a builder's BLOCKED does (spec 229), when a seat can plan.
 MENDS = ("rounds", "no-commit")
+# A stop at gated of these says nothing of the branch (a kill, a judge that failed or gave no verdict, a wait past its
+# clock, main moving): a retry gates the same head again rather than asking a build round for a commit (spec 368).
+REGATE = ("kit", "no-review", "no-verdict", "waited", "moved")
 ISO_Z = "%Y-%m-%dT%H:%M:%SZ"
 # strptime takes unpadded fields too; the producers write only this shape.
 ISO_Z_SHAPE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", re.ASCII)
@@ -36,7 +39,7 @@ def wait(f: Feature, code: str, why: str, until: float | None = None) -> None:
         new = status.get("wait_code") != code
         held = status.get("wait")
         if conf.is_table(held) and held.get("code") != code:
-            _end_wait(status)
+            end_wait(status)
             held = None
         since = held.get("since") if conf.is_table(held) else None
         if until is None:
@@ -63,7 +66,7 @@ def _backoff(last: object) -> float:
     return min(2 * last, LAST_BACKOFF_SECONDS)
 
 
-def _moment(until: str) -> float | None:
+def moment(until: str) -> float | None:
     """`until` as Unix seconds, from whole seconds or UTC ISO Z; None for `-` and for anything else."""
     if until.isascii() and until.isdigit():
         return float(until)
@@ -111,14 +114,14 @@ def _planned() -> bool:
     return bool(route.choices("plan", seats, ranks))
 
 
-def _wait_over(f: Feature) -> bool:
+def wait_over(f: Feature) -> bool:
     """Whether f may start its step: no wait, or one whose time has come. It is counted when the step starts."""
     held = f.status.get("wait")
     until = held.get("until") if conf.is_table(held) else None
     return not (isinstance(until, (int, float)) and until > time.time())
 
 
-def _end_wait(status: Status) -> None:
+def end_wait(status: Status) -> None:
     """Add the seconds since the wait began to `waited[<code>]`: the wait is over."""
     held = status.pop("wait", None)
     if not conf.is_table(held):
@@ -135,7 +138,7 @@ def _end_wait(status: Status) -> None:
     status["waited"] = sums
 
 
-def _stop_finishing(f: Feature, count: int) -> None:
+def stop_finishing(f: Feature, count: int) -> None:
     """A landing on main left with no record: step 1 of a stop alone, with no claim and the order untouched (spec 62).
     Its record is tried once; a ledger that will not take it is one line, and no record is owed."""
     with f.hold() as status:
@@ -208,7 +211,7 @@ def stop(f: Feature, code: str, why: str) -> None:
                 "at": time.time(),
             }
         status["stopped"] = stopped
-        _end_wait(status)
+        end_wait(status)
         _ = status.pop("backoff", None)
         _ = status.pop("mend", None)  # a stop overtook it: no second ask
         child = status.pop("child", None)
@@ -217,6 +220,15 @@ def stop(f: Feature, code: str, why: str) -> None:
     if not isinstance(claim, str) or not _push_stop(f, claim, str(stopped.get("why"))):
         return
     _record_stop(f, claim, stopped)
+
+
+def _fault(f: Feature, why: str) -> None:
+    """A kit stop's fault spec (spec 320); one that cannot be written leaves the stop as it stands."""
+    try:
+        if (cut := faults.record(f, why)) is not None:
+            say(f.project, f"{f.spec}: its kit fault is spec {cut}")
+    except (cli.Refused, OSError, subprocess.SubprocessError) as err:
+        say(f.project, f"{f.spec}: no fault spec: {err}")
 
 
 def end_ending(f: Feature) -> None:
@@ -236,11 +248,16 @@ def rule(status: Status, note: str) -> None:
 
 
 def lift(f: Feature, note: str) -> None:
-    """Lift f's stop in one hold: the note its last ruling, at building with its turns kept, a child to `ending`."""
+    """Lift f's stop in one hold: the note its last ruling, at building with its turns kept (at gated, a REGATE stop or
+    none, as a lift replayed finds, stays there), a child to `ending`."""
     with f.hold() as status:
         rule(status, note)
-        _ = status.pop("stopped", None)
-        status["step"] = "building"
+        # Absent (a replayed lift) is told by the key, not its value: a null or other non-table stopped is malformed.
+        absent = "stopped" not in status
+        stopped = status.pop("stopped", None)
+        regate = absent or (conf.is_table(stopped) and stopped.get("code") in REGATE)
+        if status.get("step") != "gated" or not regate:
+            status["step"] = "building"
         child = status.pop("child", None)
         if child is not None:
             status["ending"] = child
@@ -271,7 +288,7 @@ def given(f: Feature, words: list[str], stopped: object) -> bool:
         return True
     if state == "noted":
         # A note to a feature that builds (spec 245): a ruling its builder reads at its next round; no child is ended,
-        # and a stop made here before it came stands (the line reads building again, so _unfinished pushes the stop).
+        # and a stop made here before it came stands (the line reads building again, so unfinished pushes the stop).
         with f.hold() as status:
             rule(status, said)
         noted = f"{f.spec} noted on {BOX}"
@@ -285,7 +302,7 @@ def given(f: Feature, words: list[str], stopped: object) -> bool:
     return state == "retry"
 
 
-def _unfinished(
+def unfinished(
     f: Feature, held: tuple[str, str, str], stopped: object, seen: Seen | None
 ) -> None:
     """Steps 2 and 3 of a stop that stands under the line's claim, each only while owed (spec 62); no child starts."""
@@ -299,7 +316,7 @@ def _unfinished(
 
 
 def _record_stop(f: Feature, claim: str, stopped: dict[str, object]) -> None:
-    """The one `stop` record of stopped, unless the ledger holds it."""
+    """The one `stop` record of stopped, unless the ledger holds it; a `kit` stop's fault spec once it is written."""
     # The check and the append under the feature's status lock: two stops of one feature never both find no record.
     with conf.locked(f.work / feature.STATUS):
         written = (
@@ -309,8 +326,11 @@ def _record_stop(f: Feature, claim: str, stopped: dict[str, object]) -> None:
             and record.get("stopped") == stopped.get("at")
             for record in feature.records(f.project)
         )
-        if not any(written):
-            _log_stop(f, stopped)
+        if any(written):
+            return
+        _log_stop(f, stopped)
+    if stopped.get("code") == "kit":
+        _fault(f, str(stopped.get("why")))
 
 
 def _log_stop(f: Feature, stopped: Status) -> None:

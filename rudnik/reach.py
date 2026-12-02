@@ -11,18 +11,8 @@ from pathlib import Path
 from typing import cast
 
 from rudnik import cli, conf
-from rudnik.mounts import (
-    _image,  # pyright: ignore[reportPrivateUsage]
-    _mount,  # pyright: ignore[reportPrivateUsage]
-    _project,  # pyright: ignore[reportPrivateUsage]
-)
-from rudnik.sweep import (
-    OWNER_LABEL,
-    Cannot,
-    _ask,  # pyright: ignore[reportPrivateUsage]
-    _end,  # pyright: ignore[reportPrivateUsage]
-    _me,  # pyright: ignore[reportPrivateUsage]
-)
+from rudnik.mounts import image, mount, project_of
+from rudnik.sweep import OWNER_LABEL, Cannot, ask, end_named, me
 
 EGRESS_SCRIPT = Path(__file__).resolve().parent / "egress.py"
 EGRESS_TARGET = "/rudnik-egress.py"
@@ -87,7 +77,7 @@ def egress(
         yield [], {}
         return
     network, proxy = _names(call)
-    owner = f"{OWNER_LABEL}={_me()}"
+    owner = f"{OWNER_LABEL}={me()}"
     # podman's own DNS on an internal network answers outside names NXDOMAIN, so the proxy keeps the box's resolvers.
     no_dns = ["--disable-dns"] if runtime == "podman" else []
     _asked(runtime, f"create network {network}", "network", "create", "--internal", *no_dns, "--label", owner, network)  # fmt: skip
@@ -97,8 +87,8 @@ def egress(
             "run", "--detach", "--rm", "--name", proxy, "--label", owner,
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", str(PROCESS_LIMIT),
             "--network", DEFAULT_NETWORKS[runtime],
-            "--mount", _mount(runtime, EGRESS_SCRIPT, EGRESS_TARGET, read_only=True),
-            _image(conf.load(), _project(tree)), "python3", "-I", EGRESS_TARGET, str(EGRESS_PORT), *(allowed_hosts or [NO_HOST]),
+            "--mount", mount(runtime, EGRESS_SCRIPT, EGRESS_TARGET, read_only=True),
+            image(conf.load(), project_of(tree)), "python3", "-I", EGRESS_TARGET, str(EGRESS_PORT), *(allowed_hosts or [NO_HOST]),
         )  # fmt: skip
         _asked(runtime, f"connect {proxy} to {network}", "network", "connect", network, proxy)  # fmt: skip
         host = f"{proxy}:{_address(runtime, proxy, network)}"
@@ -138,14 +128,14 @@ def _names(call: str) -> tuple[str, str]:
 
 def _asked(runtime: str, step: str, *args: str) -> None:
     """Ask the runtime args; a failure raises Cannot naming the step and the runtime's stderr."""
-    answer = _ask(runtime, *args)
+    answer = ask(runtime, *args)
     if answer.returncode != 0:
         raise Cannot(f"{runtime} could not {step}: {answer.stderr.strip()}")
 
 
 def _address(runtime: str, proxy: str, network: str) -> str:
     """The proxy's address on the network, read by inspect; none read raises Cannot naming what was read instead."""
-    answer = _ask(runtime, "inspect", "--format", "json", proxy)
+    answer = ask(runtime, "inspect", "--format", "json", proxy)
     if answer.returncode != 0:
         raise Cannot(f"{runtime} could not read the address of {proxy} on {network}: {answer.stderr.strip()}")  # fmt: skip
     read = answer.stdout.strip()
@@ -161,6 +151,6 @@ def _address(runtime: str, proxy: str, network: str) -> str:
 def _close(runtime: str, proxy: str, network: str) -> None:
     """End the call's proxy, then remove its network, the network even when the proxy would not end."""
     try:
-        _end(runtime, proxy)
+        end_named(runtime, proxy)
     finally:
         _asked(runtime, f"remove network {network}", "network", "rm", network)

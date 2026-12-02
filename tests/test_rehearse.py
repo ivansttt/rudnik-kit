@@ -3035,7 +3035,7 @@ def test_rehearse_uses_only_the_readme_on_three_fresh_systems(tmp_path: Path) ->
         host_mark,
     ]
 
-    for grep in (  # Spec 160: the docs say "they", see no private fleet, and no code names the ready bar's file.
+    for grep in (  # Spec 160: the docs say "they", name no box of ours, and no code names the ready bar's file.
         "-wiE 'his|him|he' -- docs",
         "-E 'owner.s flee[t]|private flee[t]|ruda[r]' -- docs",
         r"'ready\.md' -- tests rudnik tools justfile",

@@ -1,0 +1,1 @@
+rudnik +10 a folder the sweep cannot search or remove never stops a tick

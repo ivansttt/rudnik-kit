@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from rudnik import cli, conf, feature, loop, order, project
+from rudnik import cli, conf, feature, order, project, stops
 
 BEATS = "refs/rudnik/beat/"
 ID_FILE = "beat-id"
@@ -64,8 +64,8 @@ def _held(name: str) -> set[str]:
     return set(claims.values())
 
 
-def _git(name: str, *args: str) -> str:
-    done = project.git(name, *args)
+def _git(name: str, *args: str, identity: bool = False) -> str:
+    done = project.git(name, *args, identity=identity)
     if done.returncode != 0:
         raise cli.Refused(f"git {args[0]} for {name}: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -94,14 +94,12 @@ def _beat_if_due(name: str, claims: set[str], last_path: Path) -> None:
         return
     made = _home_id()
     message = json.dumps(
-        {"box": loop.BOX, "id": made, "at": int(now), "claims": sorted(claims)}
+        {"box": stops.BOX, "id": made, "at": int(now), "claims": sorted(claims)}
     )
-    sha = _git(
-        name,
-        *("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost"),
-        *("commit-tree", "origin/main^{tree}", "-m", message),
+    sha = _git(name, "commit-tree", "origin/main^{tree}", "-m", message, identity=True)
+    _ = _git(
+        name, "push", "-q", "--force", "origin", f"{sha}:{BEATS}{stops.BOX}-{made}"
     )
-    _ = _git(name, "push", "-q", "--force", "origin", f"{sha}:{BEATS}{loop.BOX}-{made}")
     conf.write_atomic(last_path, message + "\n")
 
 
@@ -185,7 +183,7 @@ def _free(name: str, claims: set[str]) -> None:
         freed.clear()
         freed.update(lines.free(claims, counted=True))
 
-    if not order.change(project.main(name), apply, f"{loop.BOX} frees silent claims"):
+    if not order.change(project.main(name), apply, f"{stops.BOX} frees silent claims"):
         return
     for spec, words in freed.items():
         feature.log(name, spec, "freed", holder=words[0], claim=words[2])

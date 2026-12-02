@@ -1,9 +1,9 @@
 """The tools a box runs, kept level (spec 290): each card carries the versions of the CLIs the kit runs, the board names a
 tool a box runs older than another live box, and `rudnik doctor` says the one command that levels it here.
 
-Nothing is upgraded by itself: a user's tools are theirs. The versions are read at most once an hour (`<tool> --version`,
-the first version in what it prints) and kept in <state>/board/tools.json; a tool not on PATH, or that gives no version, is
-no entry."""
+The board upgrades nothing; the daily upgrade tick (rudnik/ticks/upgrade.py, spec 333) runs the updaters. The versions
+are read at most once an hour (`<tool> --version`, the first version in what it prints) and kept in
+<state>/board/tools.json; a tool not on PATH, or that gives no version, is no entry."""
 
 import json
 import os
@@ -12,7 +12,7 @@ import shutil
 import time
 from contextlib import suppress
 
-from rudnik import conf, detect, loop
+from rudnik import conf, detect, stops
 
 from .account import tables
 
@@ -121,7 +121,7 @@ def level(tool: str, version: str) -> str:
 def unset(entries: list[conf.Table]) -> str | None:
     """Doctor's line (spec 219's hook): each tool this box runs older than another live box of any project's entry and
     the command that levels it; None when this box is level."""
-    top, mine = newest(_boxes(entries), loop.BOX), here()
+    top, mine = newest(_boxes(entries), stops.BOX), here()
     lines = [
         f"{tool} {have} here, {top[tool][0]} on {top[tool][1]}: {level(tool, top[tool][0])}"
         for tool, have in mine.items()

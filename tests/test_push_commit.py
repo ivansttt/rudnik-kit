@@ -1,6 +1,7 @@
 """`rudnik push [project]` with no spec file lands the commit checked out here through the gate, only while main
 takes it (spec 250): walked over a project added from the kit's remote, its main moved by a second hand."""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -131,6 +132,23 @@ def test_a_hand_commit_lands_on_main_only_through_a_green_gate_and_a_main_that_t
     assert code == cli.EXIT_REFUSED, (code, out, err)
     assert "main moved onto a file" in err and "pull" in err, err
     assert main_at("main") == before
+
+    # 6b. Pulled with --rebase, stopped on the conflict: HEAD is main's tip, the work is in the open rebase. Refused,
+    # not "main holds it already", and main is unchanged (spec 362).
+    pulled = subprocess.run(
+        ["git", *at, "pull", "-q", "--rebase", "origin", "main"],
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        pulled.returncode != 0 and _git(env, *at, "rev-parse", "HEAD") == before[0]
+    ), pulled
+    code, out, err = push(name)
+    assert code == cli.EXIT_REFUSED, (code, out, err)
+    assert f"{mine} has a rebase open: finish or abort it" in err, err
+    assert main_at("main") == before
+    _ = _git(env, *at, "rebase", "--abort")
 
     # 7. A folder that holds no clone is refused with git's words.
     nowhere = tmp_path / "nowhere"

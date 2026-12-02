@@ -11,8 +11,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "privacy.py"
 
-# The five entries of the spec's grep, each a pattern that never matches its own text.
-PRIVATE = ("okn[o]-", "[Š]ef", "buldoze[r]", "fleet.s sea[t]", "private flee[t]")
+# The five entries of the spec's grep and the older kit's name (spec 370), each a pattern that never matches its own text.
+PRIVATE = (
+    "okn[o]-",
+    "[Š]ef",
+    "buldoze[r]",
+    "fleet.s sea[t]",
+    "private flee[t]",
+    "fleet-ki[t]",
+)
+
+# The folder the walk reads, opened at collection: the gate's load record of a unit names what its process opened, and one
+# naming specs/ reaches every spec under it, a spec written after the record too, so a change to specs/ alone runs this walk.
+os.close(os.open(ROOT / "specs", os.O_RDONLY | os.O_DIRECTORY))
 
 
 def test_the_specs_name_no_box_of_ours(tmp_path: Path) -> None:

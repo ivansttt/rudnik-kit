@@ -1,0 +1,20 @@
+records 4520e8a1abdf13e36cb9b4ad6d18d80c7dc7f51d
+tests/test_add.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt
+tests/test_board_health.py  its record names rudnik/probe.py
+tests/test_demo.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt
+tests/test_doctor.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt
+tests/test_doctor_misses.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt
+tests/test_lock.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt
+tests/test_lock_freeze.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt
+tests/test_module_budget.py  its record names rudnik/probe.py
+tests/test_plugins_skipped.py  its record names rudnik/probe.py
+tests/test_probe.py  its record names rudnik/probe.py
+tests/test_probe_claude.py  its record names rudnik/probe.py
+tests/test_probe_reserve.py  the spec names it
+tests/test_rehearse.py  its record names rudnik/probe.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/probe.py
+tests/test_remove.py  its record names rudnik/probe.py
+tests/test_sandbox.py  its record names rudnik/probe.py
+tests/test_seats_add.py  its record names rudnik/probe.py
+tests/test_service.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt
+tests/test_workers_spread.py  its record names tests/grants/348-a-429-holds-its-seat-until-its-retry-after.txt

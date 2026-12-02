@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import cast
 
@@ -27,7 +28,7 @@ for path in (ROOT, HERE):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from rudnik import cli, conf, role, sandbox, seats, vendors
+from rudnik import cli, conf, quota, role, sandbox, seats, vendors
 from rudnik.verbs import report
 
 # Imported at the top, so the gate's load records name rudnik/verbs/doctor.py.
@@ -96,7 +97,6 @@ ANALYSERS = (
     "shellcheck",
     "basedpyright",
     "pmd",
-    "semgrep",
     "gitleaks",
     "osv-scanner",
 )
@@ -779,6 +779,32 @@ def test_a_seats_proof_goes_through_the_door_like_every_call(
     assert _model_calls(tmp, "claude", "deepseek") == [], said
     assert re.search(r"the day's (\d+ )?calls are used", text), said
     assert json.loads(count.read_text(encoding="utf-8"))["count"] == 1, said
+
+    # A seat whose call answers that its limit is hit is spent, not missing: doctor pauses it as the loop would and
+    # passes its line (spec 343). A reset that has already come leaves no pause; words that name none, a dated weekly
+    # reset among them, pause it for quota's own wait, and the next doctor does not call it.
+    _fake(tmp, "claude", 'echo "usage limit reached, retry-after: 0" >&2; exit 1')
+    code, lines, said = _doctor(capsys, monkeypatch)
+    assert _checks(lines).get("seat-claude") == ("ok", "spent, its reset has come"), (
+        said
+    )
+    assert "claude" not in quota.paused(time.time()), said
+    _fake(
+        tmp,
+        "claude",
+        'echo "You\'ve hit your weekly limit · resets Dec 3, 4am (UTC)" >&2; exit 1',
+    )
+    wait, before = quota.PAUSE_FOR["quota"], time.time()
+    code, lines, said = _doctor(capsys, monkeypatch)
+    word, text = _checks(lines).get("seat-claude", ("", ""))
+    assert word == "ok" and text.startswith("spent, paused until"), said
+    until = quota.paused(time.time())["claude"][0]
+    assert before + wait <= until <= time.time() + wait, said
+    _fake(tmp, "claude", *[OK] * ANSWERS)
+    code, lines, said = _doctor(capsys, monkeypatch)
+    word, text = _checks(lines).get("seat-claude", ("", ""))
+    assert word == "ok" and text.startswith("paused until"), said
+    assert _model_calls(tmp, "claude", "claude") == [], said
 
 
 def test_doctor_runs_the_sandbox_proof_once_more_when_its_first_start_is_cold(

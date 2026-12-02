@@ -2,7 +2,7 @@
 
 Spec 65."""
 
-from rudnik import cli, feature, loop, order, project
+from rudnik import children, cli, feature, order, project, stops
 from rudnik.feature import Feature
 from rudnik.verbs.retry import named, travel
 
@@ -28,12 +28,12 @@ def main(args: list[str]) -> int:
         )
         return 0
     try:
-        loop.stop(f, "by-hand", why)
+        stops.stop(f, "by-hand", why)
     finally:
         # The stop is written first, so no tick starts a successor to the child ended here.
         try:
-            loop.end_ending(f)
-        except loop.Cannot as err:
+            stops.end_ending(f)
+        except children.Cannot as err:
             raise cli.Refused(
                 f"{spec} is stopped, but its child was not ended: {err}"
             ) from err

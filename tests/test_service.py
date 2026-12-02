@@ -8,6 +8,7 @@ tools a push needs (git, python3, sh), so no host systemd, login session or agen
 import importlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -44,6 +45,7 @@ TOOLS = {
 UNIT = "rudnik.service"
 BOARD_UNIT = "rudnik-board.service"
 BACK_UNIT = "rudnik-back.service"
+OLLAMA_UNIT = "rudnik-ollama.service"
 VENDOR_KEY = "kit-service-anthropic-key"
 TOKEN = "kit-service-github-token"
 NO_BUS = "Failed to connect to bus: No medium found"
@@ -295,6 +297,8 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
     # No board plug-in installed: no board unit, and systemctl never hears of one (spec 224).
     assert not board_path.exists(), board_path.read_text(encoding="utf-8")
     assert not any(BOARD_UNIT in argv for argv in calls), calls
+    # No local seat: no ollama unit (spec 335).
+    assert not unit_path.with_name(OLLAMA_UNIT).exists()
 
     pushes = [line for line in lines if line.startswith("push (as the service):")]
     assert len(pushes) == 1, said
@@ -350,6 +354,16 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
         unit_path.read_text(encoding="utf-8"), "OnFailure"
     )
 
+    # The local seat on another box's server and ollama on PATH (spec 335): no ollama unit here.
+    ollama_path = unit_path.with_name(OLLAMA_UNIT)
+    up, served = tmp / "up", tmp / "served"
+    fake = f'#!/bin/sh\nif [ "$1" = serve ]; then echo "$OLLAMA_HOST" > {served}; else test -e {up}; fi\n'
+    ollama = _script(tmp / "bin" / "ollama", fake)
+    seat = '[seats.local]\nurl = "http://{}/v1"\nmodel = "kit-small:1b"\n'
+    config = Path(installer["RUDNIK_CONFIG"]) / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    _ = config.write_text(seat.format("models.example:11434"), encoding="utf-8")
+
     # The update plug-in installed too (spec 275): rudnik-back.service beside the loop's unit, written but never enabled or
     # started, and the loop's unit names it as its OnFailure with a start limit of five starts a minute.
     assert kit.plugin("update", site, monkeypatch) == "rudnik_update"
@@ -393,6 +407,56 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
     assert marker.read_text(encoding="utf-8") == "ran\n"
     posts = [words(value)[1:] for value in _settings(back_unit, "ExecStartPost")]
     assert posts == [["--user", "reset-failed", UNIT], ["--user", "start", UNIT]], posts
+    assert not ollama_path.exists(), ollama_path.read_text(encoding="utf-8")
+
+    # The local seat on this box: install writes and starts ollama's unit, which waits while another server answers where
+    # the seat's url points (`ollama list` exits 0: a terminal's, or the distribution's), then serves there.
+    _ = config.write_text(seat.format("127.0.0.1:11999"), encoding="utf-8")
+    before = len(_calls(systemctl))
+    code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
+    assert code == 0, said
+    unit = ollama_path.read_text(encoding="utf-8")
+    assert _environment(unit) == {"OLLAMA_HOST": "127.0.0.1:11999"}, unit
+    assert _settings(unit, "Restart") == ["always"], unit
+    later = [call["argv"] for call in _calls(systemctl)][before:]
+    assert ["--user", "enable", "--now", OLLAMA_UNIT] in later, later
+    assert not any("restart" in argv for argv in later), later
+    (start,) = [words(value) for value in _settings(unit, "ExecStart")]
+    assert start[-1] == str(ollama), start
+    host = {**os.environ, "OLLAMA_HOST": "127.0.0.1:11999"}
+    up.touch()
+    with pytest.raises(subprocess.TimeoutExpired):
+        _ = subprocess.run(start, env=host, check=False, timeout=2)
+    assert not served.exists()
+    up.unlink()
+    assert subprocess.run(start, env=host, check=False, timeout=30).returncode == 0
+    assert served.read_text(encoding="utf-8") == "127.0.0.1:11999\n"
+
+    # The seat's port changed: the rewritten unit is restarted, so the server moves with it.
+    _ = config.write_text(seat.format("127.0.0.1:11998"), encoding="utf-8")
+    before = len(_calls(systemctl))
+    code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
+    assert code == 0, said
+    unit = ollama_path.read_text(encoding="utf-8")
+    assert _environment(unit) == {"OLLAMA_HOST": "127.0.0.1:11998"}, unit
+    later = [call["argv"] for call in _calls(systemctl)][before:]
+    assert ["--user", "restart", OLLAMA_UNIT] in later, later
+
+    # A url Python cannot read writes no ollama unit and still installs the loop; the unit there goes, stopped and disabled.
+    _ = config.write_text(seat.format("[localhost:11434"), encoding="utf-8")
+    before = len(_calls(systemctl))
+    code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
+    assert code == 0, said
+    later = [call["argv"] for call in _calls(systemctl)][before:]
+    assert ["--user", "disable", "--now", OLLAMA_UNIT] in later, later
+    assert ["--user", "enable", "--now", UNIT] in later, later
+    assert not ollama_path.exists(), said
+    _ = config.write_text(seat.format("localhost:11998"), encoding="utf-8")
+    code, _, said = _rudnik(capsys, monkeypatch, "service", "install")
+    assert code == 0, said
+    assert _environment(ollama_path.read_text(encoding="utf-8")) == {
+        "OLLAMA_HOST": "localhost:11998"
+    }
 
     # remove: every unit stopped, disabled and gone; the put-back unit, never enabled, is only deleted.
     before = len(_calls(systemctl))
@@ -405,6 +469,8 @@ def test_the_service_is_a_user_unit_that_never_cuts_a_running_step(
     assert not any(BACK_UNIT in argv for argv in later), later
     assert not unit_path.exists() and not board_path.exists(), said
     assert not back_path.exists(), said
+    assert ["--user", "disable", "--now", OLLAMA_UNIT] in later, later
+    assert not ollama_path.exists(), said
 
     # Lingering off (spec 193): install is refused with the one fix, before it writes the unit, reloads or enables.
     (loginctl / "lingering").unlink()
@@ -481,3 +547,46 @@ def test_install_names_the_linger_fix_before_it_asks_systemd_anything(
         assert "multiplexer" not in said.lower(), (hung, said)
         assert _calls(systemctl) == [], (hung, said)
         assert not unit_path.exists(), (hung, said)
+
+
+def _as_systemd_runs(value: str) -> list[str]:
+    """An Exec line's words as systemd runs them: past the executable, $NAME and ${NAME} substituted (unset here, so
+    empty), then `$$` and `%%` undone."""
+    first, *rest = shlex.split(value)
+    keep = "\0"
+    rest = [re.sub(r"\$(\{\w+\}|\w+)", "", w.replace("$$", keep)) for w in rest]
+    return [w.replace(keep, "$").replace("%%", "%") for w in (first, *rest)]
+
+
+def test_a_path_with_a_dollar_reaches_the_shell_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ollama's path and the put-back script's are Exec arguments (spec 335, 275): a `${NAME}` in them is the path's own,
+    never substituted by systemd."""
+    service = importlib.import_module("rudnik.verbs.service")
+    tmp = tmp_path.resolve()
+    _ = walk.enter_home(tmp, monkeypatch)
+    folder = tmp / "opt" / "${UNSET_NAME}"
+    served = tmp / "served"
+    fake = f'#!/bin/sh\nif [ "$1" = serve ]; then echo "$OLLAMA_HOST" > {served}; else exit 1; fi\n'
+    ollama = _script(folder / "bin" / "ollama", fake)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join((str(ollama.parent), os.environ["PATH"]))
+    )
+    config = Path(os.environ["RUDNIK_CONFIG"]) / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    seat = '[seats.local]\nurl = "http://127.0.0.1:11434/v1"\nmodel = "kit-small:1b"\n'
+    _ = config.write_text(seat, encoding="utf-8")
+
+    unit = service._ollama()
+    (start,) = _settings(unit, "ExecStart")
+    argv = _as_systemd_runs(start)
+    assert argv[-1] == str(ollama), argv
+    host = {**os.environ, **_environment(unit)}
+    assert subprocess.run(argv, env=host, check=False, timeout=30).returncode == 0
+    assert served.read_text(encoding="utf-8") == "127.0.0.1:11434\n"
+
+    monkeypatch.setenv("RUDNIK_STATE", str(folder / "state"))
+    (start,) = _settings(service._back(), "ExecStart")
+    script = folder / "state" / "update" / "back.sh"
+    assert _as_systemd_runs(start) == ["/bin/sh", str(script)], start

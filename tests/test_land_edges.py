@@ -236,17 +236,17 @@ def test_a_remote_that_never_answers_is_a_wait(
         answer = land.land(f)
     assert answer.split()[:3] == ["wait", "-", "remote"], answer
 
-    run = land._git
+    run = project.run
 
     def stalled_push(
-        repo: Path, *args: str, env: dict[str, str] | None = None
+        repo: Path | None, *args: str, **kw: object
     ) -> subprocess.CompletedProcess[str]:
         if args[0] == "push":
             raise subprocess.TimeoutExpired(["git", *args], 120)
-        return run(repo, *args, env=env)
+        return run(repo, *args, **kw)  # pyright: ignore[reportArgumentType]
 
     with monkeypatch.context() as patch:
-        patch.setattr(land, "_git", stalled_push)
+        patch.setattr(project, "run", stalled_push)
         answer = land.land(f)
     assert answer.split()[:3] == ["wait", "-", "remote"], answer
     assert _main(remote) == before
@@ -302,7 +302,7 @@ def test_a_remote_that_never_answers_is_a_wait(
     answer = land.land(w)
     words = answer.split()
     assert words[0] == "wait" and words[2] == "remote" and MOVER in answer, answer
-    until = stops._moment(words[1])  # pyright: ignore[reportPrivateUsage]
+    until = stops.moment(words[1])
     assert until is not None, answer
     assert abs(until - time.time() - land.LEASE_HOURS * 3600) < 600, answer
     assert _main(remote) == main
@@ -341,8 +341,8 @@ def test_a_remote_that_never_answers_is_a_wait(
     assert not w.folder.exists()
     freed = _landing(remote)
     assert freed is not None and freed[1] == "free", freed
-    assert "cannot-land" in loop.STOPS
-    assert loop.STOPS is ledger.STOPS is stops.STOPS
+    assert "cannot-land" in ledger.STOPS
+    assert stops.STOPS is ledger.STOPS
 
 
 def test_a_move_under_the_lease_stops_and_a_lease_left_behind_goes_stale(
@@ -477,7 +477,7 @@ def test_a_lease_step_the_remote_refuses_or_never_answers_is_a_wait(
 
     # The ref read again after a refused push never answers: a wait, main as it was, no turn.
     _regate(late)
-    run, made = land._git, land._commit  # pyright: ignore[reportPrivateUsage]
+    run, made = project.run, land._commit  # pyright: ignore[reportPrivateUsage]
     pushes: list[str] = []
     moved: list[str] = []
 
@@ -487,16 +487,16 @@ def test_a_lease_step_the_remote_refuses_or_never_answers_is_a_wait(
         return commit
 
     def stalled_read(
-        repo: Path, *args: str, env: dict[str, str] | None = None
+        repo: Path | None, *args: str, **kw: object
     ) -> subprocess.CompletedProcess[str]:
         pushes.extend(args[:1] if args[0] == "push" else [])
         if args[0] == "ls-remote" and pushes:
             raise subprocess.TimeoutExpired(["git", *args], 120)
-        return run(repo, *args, env=env)
+        return run(repo, *args, **kw)  # pyright: ignore[reportArgumentType]
 
     with monkeypatch.context() as patch:
         patch.setattr(land, "_commit", then_main_moves)
-        patch.setattr(land, "_git", stalled_read)
+        patch.setattr(project, "run", stalled_read)
         answer = land.land(late)
     assert answer.split()[:3] == ["wait", "-", "remote"] and pushes, answer
     assert [_main(remote)] == moved and _landed(late) == []
@@ -512,16 +512,16 @@ def test_a_lease_step_the_remote_refuses_or_never_answers_is_a_wait(
     _ = _move(mover, 5)
 
     def stalled_push(
-        repo: Path, *args: str, env: dict[str, str] | None = None
+        repo: Path | None, *args: str, **kw: object
     ) -> subprocess.CompletedProcess[str]:
         if args[0] == "push":
             raise subprocess.TimeoutExpired(["git", *args], 120)
-        return run(repo, *args, env=env)
+        return run(repo, *args, **kw)  # pyright: ignore[reportArgumentType]
 
     with w.hold() as status:
         status["step"] = "landing"
     with monkeypatch.context() as patch:
-        patch.setattr(land, "_git", stalled_push)
+        patch.setattr(project, "run", stalled_push)
         answer = land.land(w)
     assert answer.split()[:3] == ["wait", "-", "remote"], answer
     assert _landing(remote) == freed
@@ -638,12 +638,12 @@ def test_a_lease_take_that_timed_out_yet_went_through_is_kept_on_the_retry(
         status["step"] = "landing"
     loop.settle(f, land.land(f))
     assert _turns(f).get("moved") == 1, f.status
-    run = land._git  # pyright: ignore[reportPrivateUsage]
+    run = project.run
 
     def pushed_then_stalled(
-        repo: Path, *args: str, env: dict[str, str] | None = None
+        repo: Path | None, *args: str, **kw: object
     ) -> subprocess.CompletedProcess[str]:
-        done = run(repo, *args, env=env)
+        done = run(repo, *args, **kw)  # pyright: ignore[reportArgumentType]
         if args[0] == "push":
             raise subprocess.TimeoutExpired(["git", *args], 120)
         return done
@@ -652,7 +652,7 @@ def test_a_lease_take_that_timed_out_yet_went_through_is_kept_on_the_retry(
     with f.hold() as status:
         status["step"] = "landing"
     with monkeypatch.context() as patch:
-        patch.setattr(land, "_git", pushed_then_stalled)
+        patch.setattr(project, "run", pushed_then_stalled)
         answer = land.land(f)
     assert answer.split()[:3] == ["wait", "-", "remote"], answer
     taken = _landing(remote)

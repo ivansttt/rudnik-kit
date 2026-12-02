@@ -10,6 +10,8 @@ _SIZE = re.compile(rf"^## Size: ~(\d{{1,{_SIZE_DIGITS}}}) lines\b", re.MULTILINE
 _BOX = re.compile(r"^- \[([ xX])\] ?(.*)$")
 _TEST = re.compile(r"`(test_\w+)`")
 _YOURS = "**you:**"
+_PATH = re.compile(r"\.?[\w*-]+(?:[./][\w*-]+)+/?")
+_SLUG = re.compile(r"\d+-[a-z0-9-]+")
 _SIZE_NAME = "Size"
 
 
@@ -41,22 +43,25 @@ def section(text: str, name: str) -> list[str]:
     return lines
 
 
-def _bullets(text: str, name: str) -> list[str]:
-    """Each `- ` bullet's first word in a section, backticks removed; a lone `-`, or `- -` (none), gives nothing."""
+def _bullets(text: str, name: str, bare: re.Pattern[str]) -> list[str]:
+    """Each `- ` bullet's first word in a section, backticks removed; a lone `-`, or `- -` (none), gives nothing.
+    An unindented line whose first word is bare (a path, a slug) gives that word too; prose, nothing (spec 337)."""
     words: list[str] = []
     for line in section(text, name):
         parts = line.split()
         if len(parts) > 1 and parts[0] == "-" and parts[1] != "-":
             words.append(parts[1].strip("`"))
+        elif parts and line == line.lstrip() and bare.fullmatch(parts[0].strip("`")):
+            words.append(parts[0].strip("`"))
     return words
 
 
 def files(text: str) -> list[str]:
-    return _bullets(text, "Files")
+    return _bullets(text, "Files", _PATH)
 
 
 def depends(text: str) -> list[str]:
-    return _bullets(text, "Depends on")
+    return _bullets(text, "Depends on", _SLUG)
 
 
 def size(text: str) -> int | None:

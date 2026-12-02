@@ -212,8 +212,12 @@ def test_the_core_imports_one_way_and_the_ledger_owns_its_codes(tmp_path: Path) 
     ]
     assert not [n for n in inside if isinstance(n, (ast.Import, ast.ImportFrom))]
     assert graph["rudnik.ledger"] == set()
-    assert loop.STOPS is ledger.STOPS is stops.STOPS and "blocked" in loop.STOPS
-    assert loop.WAITS is ledger.WAITS is stops.WAITS and "paused" in loop.WAITS
+    assert stops.STOPS is ledger.STOPS and "blocked" in ledger.STOPS
+    assert stops.WAITS is ledger.WAITS and "paused" in ledger.WAITS
+    # Spec 360: loop.py hands on no name of children, stops or take; each reader names the module a name lives in.
+    moved = "Cannot Listing ZOMBIE ps_listing end BOX ISO_Z ISO_Z_SHAPE STOPS WAITS wait stop lift end_ending"
+    moved += " ONE_FAMILY free_slots two_families"
+    assert sorted(set(moved.split()) & vars(loop).keys()) == []
     ledger.check("stop", {"code": "blocked", "why": "", "round": 1})
     with pytest.raises(ValueError, match="paused"):
         ledger.check("stop", {"code": "paused", "why": "", "round": 1})

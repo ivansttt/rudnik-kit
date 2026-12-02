@@ -25,12 +25,12 @@ from test_update_release import (  # pyright: ignore[reportImplicitRelativeImpor
     Box,
 )
 
-from rudnik import cli, loop
+from rudnik import cli, stops
 
 PROJECT = "demo"
 CARDS = "refs/rudnik/card/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-HERE_BOX = "mbox"  # this box's name, loop.BOX, for the walk
+HERE_BOX = "mbox"  # this box's name, stops.BOX, for the walk
 FIRST = "aa-11111111"  # sorts before this home's `<box>-<id>`
 LAST = "zz-22222222"  # sorts after it
 
@@ -52,7 +52,7 @@ def test_one_box_tries_a_release_first_and_the_others_follow_its_card(
     monkeypatch.setattr(os, "execv", lambda path, args: execs.append((path, args)))  # pyright: ignore[reportUnknownLambdaType]
     monkeypatch.setattr(os, "_exit", exits.append)
     monkeypatch.setattr(sys, "argv", ["rudnik", "run"])
-    monkeypatch.setattr(loop, "BOX", HERE_BOX)
+    monkeypatch.setattr(stops, "BOX", HERE_BOX)
 
     def card(name: str, kit_word: str, ago: int = 0, **more: object) -> None:
         """A card on the remote as the board's tick writes it: an empty-tree commit of one JSON object at refs/rudnik/card/<name>."""

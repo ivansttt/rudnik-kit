@@ -7,7 +7,8 @@ its features' step. Never a reason, a path or a tool's words: the codes are the 
 The board (spec 101): `rudnik board` serves one page on the box, each project's plan, every spec's state, every box and
 every seat, read from origin/main and the cards; `rudnik board --json` prints that snapshot once. It holds no truth of its
 own: it listens on 127.0.0.1 only, and its actions need the box's token, which only the page served from the box
-carries (spec 228). Reach it through an SSH tunnel or a private network of your own.
+carries (spec 228). It answers a request named for 127.0.0.1, localhost or a name under `[board] names` in config.toml
+(spec 313), so `tailscale serve` on the box brings it to the owner's phone; reach it otherwise through an SSH tunnel.
 
 Install it beside the core: `uv tool install --force <checkout> --with <checkout>/plugins/board`.
 """
@@ -21,6 +22,7 @@ import secrets
 import subprocess
 import time
 from collections.abc import Callable
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.resources import files
 from itertools import pairwise
@@ -28,12 +30,12 @@ from pathlib import Path
 from typing import TypeGuard
 from urllib.parse import unquote
 
-from rudnik import cli, conf, feature, loop, order, plan, project, quota, role, take
+from rudnik import cli, conf, feature, order, plan, project, quota, role, stops, take
 from rudnik.ticks.beat import SILENT_AFTER_SECONDS
 from rudnik.verbs import doctor, hold, note, reject, retry, stop, withdraw
 from rudnik.verbs.version import declared_version
 
-from . import tools
+from . import push, ship, tools, webpush
 from .account import card_of as _card
 from .account import code, share
 from .account import tables as _tables
@@ -47,6 +49,7 @@ ID_FILE = "card-id"
 TOKEN_FILE = "token"
 CARD_EVERY_SECONDS = 60
 MACHINE_FIELDS = ("os", "cores", "ram_gb", "wsl")
+BOX_KEYS = ("box", "id", "at", "kit", "machine", "seats", "doctor", "paused", "landed")
 GPU_WORDS = ("none", "render")
 PORT = 8787
 LOOPBACK = "127.0.0.1"
@@ -83,6 +86,10 @@ APP: dict[str, object] = {
 }
 APP.update({"background_color": "#fafafa", "theme_color": "#1565c0"})
 APP.update({"icons": [{"src": ICON, "sizes": "any", "type": "image/svg+xml"}]})
+WORKER, SUBSCRIBE = (
+    "/sw.js",
+    "/push/subscribe",
+)  # the service worker, a phone's push subscription (spec 322)
 
 
 def tick(name: str) -> None:
@@ -96,7 +103,7 @@ def tick(name: str) -> None:
             return
         conf.write_atomic(stamp, "")
     card: conf.Table = {
-        "box": loop.BOX,
+        "box": stops.BOX,
         "id": made,
         "at": int(now),
         "kit": declared_version(),
@@ -106,6 +113,7 @@ def tick(name: str) -> None:
     # Until when this box takes nothing new (spec 260), else None.
     card["paused"] = take.paused()
     card["tools"] = tools.here()  # the CLIs' versions (spec 290)
+    card["landed"] = _landed(name)
     sha = _git(
         name,
         *("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost"),
@@ -113,6 +121,8 @@ def tick(name: str) -> None:
     )
     _ = _git(name, "push", "-q", "--force", "origin", f"{sha}:{CARDS}{card_name()}")
     share(name, CARDS, card, now)
+    # The step logs and stops follow the card, when `[board] logs` is true (spec 332).
+    ship.ship(name, card_name())
 
 
 def unset() -> str | None:
@@ -122,7 +132,7 @@ def unset() -> str | None:
 
 def card_name() -> str:
     """This home's card, `<box>-<id>`: the ref name its tick pushes to."""
-    return f"{loop.BOX}-{_made_once(conf.state_dir() / 'board' / ID_FILE, 4)}"
+    return f"{stops.BOX}-{_made_once(conf.state_dir() / 'board' / ID_FILE, 4)}"
 
 
 def _made_once(path: Path, size: int) -> str:
@@ -165,6 +175,15 @@ def _doctor() -> conf.Table | None:
     miss, at = (said.get("miss"), said.get("at")) if conf.is_table(said) else ("", None)
     ok = (miss is None or isinstance(miss, str)) and isinstance(at, int)
     return {"miss": miss, "at": at} if ok else None
+
+
+def _landed(name: str) -> conf.Table | None:
+    """This box's newest landing of the project, its spec and when, from its ledger; None before its first (spec 330)."""
+    lands = [each for each in feature.records(name) if each["kind"] == "landed"]
+    if not lands:
+        return None
+    at = datetime.fromisoformat(str(lands[-1]["at"])).timestamp()
+    return {"spec": lands[-1]["spec"], "at": int(at)}
 
 
 def _seconds(at: object) -> int | None:
@@ -296,10 +315,7 @@ def entry(name: str) -> conf.Table:
 
 def _box(card: conf.Table, now: float, withdrawn: set[str]) -> conf.Table:
     """A card as a box: a withdrawn spec is not the owner's to follow, so its feature is no row here either."""
-    shown: conf.Table = {
-        key: card.get(key)
-        for key in ("box", "id", "kit", "machine", "seats", "doctor", "paused")
-    }
+    shown: conf.Table = {key: card.get(key) for key in BOX_KEYS}
     held = _tables(card.get("features"))
     shown["features"] = [each for each in held if each.get("spec") not in withdrawn]
     shown["tools"] = tools.shown(card.get("tools"))
@@ -399,6 +415,17 @@ def _line(line: str, specs: dict[str, list[str]], under: str = "") -> conf.Table
     return shown | {"asks": _asks(line, under)}
 
 
+def _names() -> list[str]:
+    """The names config.toml's `[board] names` lets the board answer to besides the loopback ones (spec 313)."""
+    found = conf.load().get("board")
+    names = found.get("names") if conf.is_table(found) else None
+    return (
+        [each for each in names if isinstance(each, str)]
+        if isinstance(names, list)
+        else []
+    )
+
+
 class _Board:
     """The snapshot as served, read again at most every READ_EVERY_SECONDS: the server answers one request at a time, so
     pages that ask together share one read."""
@@ -407,11 +434,14 @@ class _Board:
         made = _made_once(conf.state_dir() / "board" / TOKEN_FILE, 16)
         self.token: bytes = made.encode("ascii")
         page = files(__package__).joinpath("page.html").read_bytes()
+        page = page.replace(b"RUDNIK_VAPID", webpush.public_key().encode("ascii"))
         self.page: bytes = page.replace(b"RUDNIK_TOKEN", self.token)
+        self.worker: bytes = files(__package__).joinpath("sw.js").read_bytes()
         self.last: dict[str, conf.Table] = {}
         self.body: bytes = b""
         self.etag: str = ""
         self.read_at: float = -math.inf
+        self.names: tuple[str, ...] = (LOOPBACK, "localhost", *_names())
 
     def read(self) -> None:
         if time.monotonic() - self.read_at < READ_EVERY_SECONDS:
@@ -431,10 +461,11 @@ def _said(value: object) -> TypeGuard[str]:
 
 
 def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
-    """GET / is the page, GET /manifest.webmanifest its web app (spec 257), GET /feature/<project>/<spec> a feature's
-    records (spec 282), GET /board.json the snapshot (304 when its ETag is asked again), any other path 404; POST /retry,
-    /stop, /note, /withdraw and /reject with the token run the verb (specs 228, 256), /answer the answer (spec 240),
-    /look a look (spec 269); else 405. A Host not local: 403."""
+    """GET / is the page, GET /manifest.webmanifest its web app (spec 257), GET /sw.js its service worker (spec 322),
+    GET /feature/<project>/<spec> a feature's records (spec 282), GET /board.json the snapshot (304 when its ETag is
+    asked again), any other path 404; POST /retry, /stop, /note, /withdraw and /reject with the token run the verb
+    (specs 228, 256), /answer the answer (spec 240), /look a look (spec 269), /push/subscribe keeps a phone's push
+    subscription (spec 322); else 405. A Host not local: 403."""
 
     class Page(BaseHTTPRequestHandler):
         timeout = 5  # seconds: a body shorter than its length cannot hold the one-request server
@@ -453,6 +484,8 @@ def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
                 return self._send(
                     200, json.dumps(APP).encode("utf-8"), "application/manifest+json"
                 )
+            if self.path == WORKER:
+                return self._send(200, board.worker, "text/javascript")
             if self.path.startswith(SHOT):
                 parts = [unquote(p) for p in self.path.removeprefix(SHOT).split("/")]
                 found = shot(*parts) if len(parts) == SHOT_PARTS else None
@@ -466,7 +499,7 @@ def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
             return self._send(200, board.body, "application/json")
 
         def do_POST(self) -> None:
-            if self._local() and self.path not in (*ACTIONS, ANSWER, LOOK):
+            if self._local() and self.path not in (*ACTIONS, ANSWER, LOOK, SUBSCRIBE):
                 return self._send(405, b"method not allowed\n")
             sent = self.headers.get("X-Rudnik-Token", "").encode("utf-8")
             if not (self._local() and secrets.compare_digest(sent, board.token)):
@@ -475,6 +508,10 @@ def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
                 return self._answer()
             if self.path == LOOK:
                 return self._look()
+            if self.path == SUBSCRIBE:
+                if (sub := push.subscription(self._sent())) is None:
+                    return self._send(400, b"the body is a push subscription\n")
+                return self._done(lambda: push.keep(sub), "subscribed")
             if (args := self._args()) is None:
                 return self._send(
                     400, b'the body is {"spec": "<project>/<spec>", "words": "..."}\n'
@@ -494,7 +531,7 @@ def _handler(board: _Board) -> type[BaseHTTPRequestHandler]:
             return self._send(200, f"{said}\n".encode())
 
         def _local(self) -> bool:
-            return self.headers.get("Host", "").split(":")[0] in (LOOPBACK, "localhost")
+            return self.headers.get("Host", "").split(":")[0] in board.names
 
         def _answer(self) -> None:
             sent = self._sent()

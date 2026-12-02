@@ -505,7 +505,7 @@ def test_a_ready_spec_is_taken_built_gated_reviewed_and_landed_with_nobody_watch
                 spec
             ).exists()
 
-        def step() -> None:
+        def step() -> str:
             nonlocal claim
             said = box.tick()
             raised = [line for line in said.splitlines() if RAISES in line]
@@ -515,6 +515,29 @@ def test_a_ready_spec_is_taken_built_gated_reviewed_and_landed_with_nobody_watch
                 lines.append(words)
             if words and words[1:2] == ["building"]:
                 claim = words[2]
+            return said
+
+        # Left with no status (a removal cut short): a folder holding a read-only module cache is swept; a file that
+        # is no folder and a folder no one may search are said and kept; none stops the tick (spec 363).
+        stray = box.folder("001-left-without-a-status")
+        cache = stray / "homes" / "build" / "go" / "pkg" / "mod"
+        cache.mkdir(parents=True)
+        _ = (cache / "go.mod").write_text("module example.com/m\n", "utf-8")
+        for folder in (cache, cache.parent):
+            folder.chmod(0o555)
+        odd = stray.with_name("not-a-folder")
+        _ = odd.write_text("", "utf-8")
+        shut = stray.with_name("002-shut")
+        (shut / "work").mkdir(parents=True)
+        shut.chmod(0)
+        said = step()
+        shut.chmod(0o700)
+        assert not stray.exists(), said
+        for entry in (odd, shut):
+            assert f"{entry.name} cannot be swept and stays: " in said, said
+        odd.unlink()
+        (shut / "work").rmdir()
+        shut.rmdir()
 
         assert _until(done, step), (lines, box.records(spec, "call"))
 

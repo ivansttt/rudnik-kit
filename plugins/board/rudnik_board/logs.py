@@ -1,6 +1,7 @@
 """Print the last lines of a feature's step log on the box that holds it: `rudnik logs [<project>/]<spec> [-f]`.
 
-Spec 165: the log never leaves its box; a box that holds no such feature names the holder from the order. -f follows.
+Spec 165: a box that holds no such feature names the holder from the order. -f follows. Spec 332: a holder whose
+`[board] logs` is true ships its last lines and stop, and a box that holds no such feature prints those.
 """
 
 import codecs
@@ -12,6 +13,8 @@ from pathlib import Path
 
 from rudnik import cli, loop, order, project
 from rudnik.feature import Feature
+
+from . import ship
 
 TAIL_LINES = 40
 FOLLOW_EVERY_SECONDS = 0.5
@@ -25,8 +28,14 @@ def main(args: list[str]) -> int:
     name, spec, words = _which(names[0])
     work = Feature(name, spec).work
     if not work.exists():
-        holder = f"; held on {words[0]}" if len(words) >= order.HELD_WORDS else ""
-        print(f"this box holds no {name}/{spec}{holder}")
+        box = words[0] if len(words) >= order.HELD_WORDS else None
+        if box is not None and (said := ship.shipped(name, box, spec)) is not None:
+            print(
+                f"{name}/{spec} on {box}, its last lines as it shipped them:\n{said}",
+                end="",
+            )
+            return 0
+        print(f"this box holds no {name}/{spec}" + (f"; held on {box}" if box else ""))
         return 1
     log = work / loop.STEP_LOG
     if not log.exists():

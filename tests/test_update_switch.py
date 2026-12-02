@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -41,7 +42,7 @@ PROJECT = "demo"
 FEATURE = "7-busy"
 
 _DECOY = """#!/bin/sh
-printf '%s\\n' "$0 $*" >> {runs}
+printf '%s\\n' "$0 $* $RUDNIK_STATE" >> {runs}
 exit 0
 """
 
@@ -275,17 +276,33 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert stand.doctor_runs()[runs:] == [] and execs == [] and exits == [], said
     assert box.log()[-1]["result"] == "none", box.log()
 
-    # In a fresh state folder, a green installed doctor: the switch logged, then os.execv of <UV_TOOL_BIN_DIR>/rudnik with
-    # the same arguments. The rudnik first on PATH never ran.
+    # Spec 367: in a fresh state folder the loop owes v0.2.0 a proof. Its tick proves nothing in the loop's own process (no
+    # uv call, no doctor run, no log line) but starts `rudnik update`, the rudnik first on PATH, and goes on.
     box.state = box.tmp / "fresh-state"
     box.updates = box.state / "update"
-    box.env["RUDNIK_STATE"] = str(box.state)
+    # Relative, read against the test's cwd: the child, started in <state>/update, is given it absolute.
+    box.env["RUDNIK_STATE"] = "fresh-state"
+    monkeypatch.chdir(box.tmp)
     box.state.mkdir()
     project(busy=False)
+    calls, runs = len(stand.uv_calls()), len(stand.doctor_runs())
+    said = tick()
+    assert "update: v0.2.0 is proved by a child" in said, said
+    assert stand.uv_calls()[calls:] == [] and stand.doctor_runs()[runs:] == [], said
+    assert box.log() == [] and execs == [] and exits == [], said
+    deadline = time.monotonic() + 30
+    # The stand-in's shell makes the file before it writes its line.
+    while time.monotonic() < deadline:
+        if decoy_runs.exists() and decoy_runs.read_text().endswith("\n"):
+            break
+        time.sleep(0.05)
+    child = [line.split()[1:] for line in decoy_runs.read_text().splitlines()]
+    assert child == [["update", str(box.state.resolve())]], child
+    # That child's pass (here `rudnik update` by hand) proves it; the loop's next tick, with no hour between, switches with
+    # a green installed doctor: the switch logged, then os.execv of <UV_TOOL_BIN_DIR>/rudnik with the same arguments.
     code, said = box.update(capsys)
     assert code == 0, said
     assert PROVED.format(tag="v0.2.0") in said, said
-    age()
     calls, runs, lines = len(stand.uv_calls()), len(stand.doctor_runs()), len(box.log())
     said = tick()
     (switch,) = tool_installs(calls)
@@ -302,7 +319,7 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert logged == "switched", execs
     assert exits == []
     assert len(box.log()) == lines + 1 and box.log()[-1]["result"] == "switched"
-    assert not decoy_runs.exists(), decoy_runs.read_text(encoding="utf-8")
+    assert len(decoy_runs.read_text(encoding="utf-8").splitlines()) == 1
     assert not any(
         box.checkout / EXTRA in mentioned(call) for call in stand.uv_calls()
     ), stand.uv_calls()
@@ -323,6 +340,31 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     )
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
+
+MINOR = """## 0.3.0 — 2 Dec 2026
+
+- Seats are read before they are tried: a Claude seat from its rate-limit headers first, a Codex seat is held until it is
+  read, Kimi is the Kimi Code plan, a seat read as spent is paused until its window resets, one is tried only with its
+  reserve left, and a 429 holds its seat until its Retry-After; `rudnik doctor` pauses a spent seat and passes its line.
+- Every analyser runs in a sandbox, none over the branch's tree on the host, its pinned downloads too; new are actionlint,
+  hadolint, biome, sqlfluff, squawk and trivy, notes on import cycles, dead code and complexity, a block on a live secret and
+  a note on copied code; semgrep's registry rules are gone.
+- Releases: a release is proved only when its own tests pass in the sandbox, a switched kit whose loop faults within the
+  hour is put back, `rudnik update --back` puts the last release back by hand, `rudnik update --again <tag>` takes a tag out
+  of rejected, a release whose doctor misses only seats waits rather than being rejected, and each kit it installs restarts
+  a running board.
+- The board answers the names `[board] names` lists, serves a service worker and keeps a phone's push subscription;
+  `rudnik answer` answers the planner's question and `rudnik health` says whether each box is fit to build.
+- Each alert also reaches the phone by standard Web Push: the board page's **phone alerts** button subscribes, the kit
+  makes its VAPID key on first need, and ntfy still goes alongside; the board plug-in installs `cryptography` for it.
+- A kit stop becomes a fault spec the fleet can take, one for each known fault, and a full box still takes one.
+- Upkeep: the daily tidy takes dead mount links, the kit's day-old temporary trees and the night's and analysers' temps, and
+  shows what it cannot remove; the tools that update themselves are upgraded once a day; `rudnik service` keeps the local
+  seat's ollama running; `./install.sh --join` turns lingering on before it installs the service.
+- Fixes: a cut waits on an open spec's file only when it needs that spec; a hand-written spec's bare file lines keep two
+  builds apart; a local reviewer's finding blocks only when its verifier confirms it; `just check` sizes its workers by the
+  cgroup's CPU limit; a push refuses an open rebase, and a landing removes a read-only cache; the default image has ps.
+"""
 
 NEXT = """## 0.2.2 — 27 Nov 2026
 
@@ -382,7 +424,8 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
     """Spec 293: the kit's pyproject.toml says 0.2.0, CHANGELOG.md opens on its section above 0.1.0's unchanged one, the
     update plug-in installed as `uv tool install --with plugins/update` would reads the nine bullets' lines for v0.2.0, and
     tools/privacy.py passes CHANGELOG.md. Spec 295: the kit says 0.2.1, whose section opens CHANGELOG.md above 0.2.0's unchanged one.
-    Spec 304: the kit says 0.2.2, whose section opens CHANGELOG.md above 0.2.1's unchanged one."""
+    Spec 304: the kit says 0.2.2, whose section opens CHANGELOG.md above 0.2.1's unchanged one. Spec 364: the kit says 0.3.0,
+    whose section opens CHANGELOG.md above 0.2.2's unchanged one."""
     version = subprocess.run(
         [
             sys.executable,
@@ -395,17 +438,18 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.2.2\n", version
+    assert version == "0.3.0\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.2.2 — 27 Nov 2026", changelog
+    assert changelog.splitlines()[2] == "## 0.3.0 — 2 Dec 2026", changelog
     assert (
-        changelog
-        == "# Changelog\n\n" + NEXT + "\n" + PATCH + "\n" + RELEASE + "\n" + FIRST
+        changelog == f"# Changelog\n\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
     ), changelog
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    minor = [line for line in MINOR.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.3.0") == minor
     nexts = [line for line in NEXT.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.2.2") == nexts
     patch = [line for line in PATCH.splitlines()[1:] if line.strip()]

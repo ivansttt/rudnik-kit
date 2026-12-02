@@ -23,7 +23,7 @@ if str(HERE) not in sys.path:
 
 import kit  # pyright: ignore[reportImplicitRelativeImport]
 
-from rudnik import cli, conf, detect, loop
+from rudnik import cli, conf, detect, stops
 from rudnik.verbs import doctor
 
 PROJECT = "demo"
@@ -53,7 +53,7 @@ def test_the_tools_a_box_runs_are_kept_level_and_never_upgraded_by_themselves(
         n for n in os.environ if n.startswith(("XDG_", "RUDNIK_")) and n not in env
     ]:
         monkeypatch.delenv(name)
-    monkeypatch.setattr(loop, "BOX", HERE_BOX)
+    monkeypatch.setattr(stops, "BOX", HERE_BOX)
     runs = tmp / "runs"
 
     def say(tool: str, line: str) -> None:
@@ -192,7 +192,7 @@ def test_a_box_is_behind_a_box_of_any_project_and_never_its_own_card(
         n for n in os.environ if n.startswith(("XDG_", "RUDNIK_")) and n not in env
     ]:
         monkeypatch.delenv(name)
-    monkeypatch.setattr(loop, "BOX", HERE_BOX)
+    monkeypatch.setattr(stops, "BOX", HERE_BOX)
     site = tmp / "site"
     site.mkdir()
     board = __import__(kit.plugin("board", site, monkeypatch))

@@ -1,6 +1,7 @@
-"""Taking a ready spec while a slot is free (spec 026), out of loop.py (spec 127); box is loop.BOX as the tick reads it."""
+"""Taking a ready spec while a slot is free (spec 026), out of loop.py (spec 127); box is stops.BOX as the tick reads it."""
 
 import functools
+import re
 import subprocess
 import sys
 import time
@@ -14,14 +15,12 @@ DEFAULT_SLOTS = 1
 PAUSE = "pause"  # <state>/pause: until when this box takes nothing new (spec 259)
 PAUSE_MAX = 7 * 24 * 60  # the longest pause in minutes, a week (spec 259)
 Reader = Callable[[str], str | None]
+FAULT = re.compile(r"\d+-fault-")  # a fault spec of the kit (spec 320)
 
 
 def free_slots(name: str) -> int:
     """The slots of the box's limits the project's features leave free; none or fewer is 0 or less."""
-    limits = conf.load().get("limits")
-    slots = limits.get("slots") if conf.is_table(limits) else None
-    slots = slots if isinstance(slots, int) else DEFAULT_SLOTS
-    return slots - len(feature.features(name))
+    return int(conf.limit("slots", default=DEFAULT_SLOTS)) - len(feature.features(name))
 
 
 def two_families() -> bool:
@@ -30,16 +29,19 @@ def two_families() -> bool:
     return why is None or why[0] != ONE_FAMILY
 
 
-def _take(name: str, current: order.Order, box: str) -> None:
-    """While a slot is free and a builder could start, take the first ready spec that waits for nothing."""
+def take(name: str, current: order.Order, box: str) -> None:
+    """While a slot is free and a builder could start, take the first ready spec that waits for nothing; a full box
+    holding no fault spec takes one fault spec (spec 321)."""
     free = free_slots(name)
-    if free <= 0 or not two_families():
+    full = free == 0
+    fixing = any(FAULT.match(f.spec) for f in feature.features(name))
+    if free < 0 or (full and fixing) or not two_families():
         return
     repo = project.main(name)
     passed: set[str] = set()
-    for _ in range(free):
+    for _ in range(max(free, 1)):
         read = functools.cache(functools.partial(project.show, name))
-        found = _first_ready(name, current, read, passed)
+        found = _first_ready(name, current, read, passed, full)
         if found is None:
             return
         _take_one(name, *found, box)
@@ -51,12 +53,15 @@ class _Pass(Exception):
 
 
 def _first_ready(
-    name: str, lines: order.Order, read: Reader, passed: set[str]
+    name: str, lines: order.Order, read: Reader, passed: set[str], full: bool = False
 ) -> tuple[str, str] | None:
-    """The first ready spec free to take on lines that no plug-in holds, with the commit its branch starts at;
-    a spec passed over joins passed and is not asked about again this tick."""
+    """The first ready spec free to take on lines that no plug-in holds, a fault spec alone when full, with the commit
+    its branch starts at; a spec passed over joins passed and is not asked about again this tick."""
     for each, w in lines.specs().items():
-        if w[:2] not in order.READY or each in passed or not _free(each, lines, read):
+        fits = not full or FAULT.match(each) is not None
+        if w[:2] not in order.READY or each in passed or not fits:
+            continue
+        if not _free(each, lines, read):
             continue
         try:
             if held(name, each) is None:

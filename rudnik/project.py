@@ -6,6 +6,7 @@ import re
 import stat
 import subprocess
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,13 @@ from rudnik import cli, conf
 
 SETTINGS = ".rudnik.toml"
 GIT_TIMEOUT_SECONDS = 120
+# Who the kit's own commits are by, whatever git's config or environment say (spec 355).
+IDENTITY = {
+    "GIT_AUTHOR_NAME": "rudnik",
+    "GIT_AUTHOR_EMAIL": "rudnik@localhost",
+    "GIT_COMMITTER_NAME": "rudnik",
+    "GIT_COMMITTER_EMAIL": "rudnik@localhost",
+}
 # Printable and without a space: nothing in a token can end the header it rides in.
 TOKEN = re.compile(r"[\x21-\x7e]+")
 # A token file with any of these bits set is readable by someone else.
@@ -34,16 +42,50 @@ def projects() -> list[str]:
     )
 
 
-def git(project: str, *args: str) -> subprocess.CompletedProcess[str]:
-    """Git in the project's clone with git's environment for its remote."""
+def run(
+    where: Path | None,
+    *args: str,
+    env: Mapping[str, str] | None = None,
+    stdin: str | None = None,
+    cwd: Path | None = None,
+    errors: str = "strict",
+) -> subprocess.CompletedProcess[str]:
+    """Git in where, a work tree or a repository (anywhere when None), as text; env over this process's (spec 355)."""
     return subprocess.run(
-        ["git", "-C", str(main(project)), *args],
-        env=env(project),
+        ["git", *([] if where is None else ["-C", str(where)]), *args],
+        input=stdin,
+        env=None if env is None else {**os.environ, **env},
+        cwd=cwd,
         capture_output=True,
         text=True,
+        errors=errors,
         check=False,
         timeout=GIT_TIMEOUT_SECONDS,
     )
+
+
+def raw(
+    where: Path,
+    *args: str,
+    env: Mapping[str, str] | None = None,
+    stdin: bytes | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Git in where in bytes both ways: text would turn a file's CRLF into LF (spec 355)."""
+    return subprocess.run(
+        ["git", "-C", str(where), *args],
+        input=stdin,
+        env=None if env is None else {**os.environ, **env},
+        capture_output=True,
+        check=False,
+        timeout=GIT_TIMEOUT_SECONDS,
+    )
+
+
+def git(
+    project: str, *args: str, identity: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Git in the project's clone with git's environment for its remote; identity commits as the kit."""
+    return run(main(project), *args, env=env(project) | (IDENTITY if identity else {}))
 
 
 def show(project: str, path: str) -> str | None:
@@ -88,14 +130,7 @@ def _token(project: str) -> str | None:
 
 
 def _origin(project: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(main(project)), "config", "--get", "remote.origin.url"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=GIT_TIMEOUT_SECONDS,
-    )
-    return done.stdout.strip()
+    return run(main(project), "config", "--get", "remote.origin.url").stdout.strip()
 
 
 def header_target(url: str) -> str | None:

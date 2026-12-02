@@ -87,3 +87,41 @@ def test_a_spec_gives_its_files_its_waits_its_size_and_its_boxes() -> None:
     assert "rudnik/reader.py" in files
     assert "this.py" not in files
     assert "not/this.py" in _joined(spec.section(SPEC, "Files and more"))
+
+
+HAND = """# A hand-written spec
+
+## Files
+The two paths below, one per line.
+rudnik/shared.py
+`tests/test_shared.py`   # its walk
+
+## Depends on
+101-the-landed-one   # it adds the reader
+Spec 99 (landed) changed this file first.
+"""
+
+
+def test_a_hand_written_spec_waits_for_a_building_spec_on_its_bare_file_lines() -> None:
+    spec = importlib.import_module("rudnik.spec")
+    take = importlib.import_module("rudnik.take")
+    order = importlib.import_module("rudnik.order")
+    ready = "102-a-hand-written-spec"
+
+    def lines(dep: str):
+        return order.Order(
+            f"next 103\n100-the-building-one box1 building c1\n101-the-landed-one {dep}\n{ready} ready\n"
+        )
+
+    def reader(building: str):
+        texts = {f"specs/{ready}.md": HAND, "specs/100-the-building-one.md": building}
+        return texts.get
+
+    shared = reader("# Building\n\n## Files\nrudnik/shared.py\n\n## Depends on\n-\n")
+    assert not take._free(ready, lines("landed abc123def456"), shared)
+    other = reader("# Building\n\n## Files\n- rudnik/other.py\n\n## Depends on\n-\n")
+    assert take._free(ready, lines("landed abc123def456"), other)
+    assert not take._free(ready, lines("ready"), other)
+
+    assert spec.files(HAND) == ["rudnik/shared.py", "tests/test_shared.py"]
+    assert spec.depends(HAND) == ["101-the-landed-one"]

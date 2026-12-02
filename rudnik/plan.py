@@ -30,7 +30,6 @@ ASKS_AT_MOST = 3
 WHITESPACE = re.compile(r"\s+")
 KIT_OPTIONS = ("narrow the line to one feature", "split the line into two lines")
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
-GIT_TIMEOUT_SECONDS = 120
 REFUSED_TWICE = 2  # the role asks a faulty answer once more, then fails (spec 010)
 MENDED = "The planner, on the builder's stop: "
 MEND = """A feature stopped; why is below: BLOCKED is the builder's own words, ROUNDS the last of three red checks or
@@ -166,17 +165,26 @@ def _release(held: Order, claim: str) -> bool:
     return bool(mine)
 
 
-def taken(read: Read, held: Order) -> set[str]:
-    """Every file an open spec of the order names: the one reader of them, for a cut and a push."""
-    paths: set[str] = set()
+def taken(read: Read, held: Order) -> dict[str, set[str]]:
+    """Every file an open spec of the order names, with each open spec naming it: the one reader of them, for a cut and a push."""
+    paths: dict[str, set[str]] = {}
     for name, words in held.specs().items():
         text = read(f"specs/{name}.md")
         if words[0] not in ("landed", "withdrawn") and text is not None:
-            paths.update(spec.files(text))
+            for path in spec.files(text):
+                paths.setdefault(path, set()).add(name)
     return paths
 
 
-def _prompt(plan: str, at: int, line: str, held: Order, paths: set[str]) -> str:
+def holding(paths: dict[str, set[str]]) -> str:
+    """The files open specs name, each with the specs naming it, for a prompt."""
+    shown = [f"{p} ({', '.join(sorted(paths[p]))})" for p in sorted(paths)]
+    return ", ".join(shown) or "(none)"
+
+
+def _prompt(
+    plan: str, at: int, line: str, held: Order, paths: dict[str, set[str]]
+) -> str:
     names = [f"{name} {words[0]}" for name, words in held.specs().items()]
     return "\n".join(
         [
@@ -187,21 +195,17 @@ def _prompt(plan: str, at: int, line: str, held: Order, paths: set[str]) -> str:
             SHAPES,
             "",
             f"Bounds: a spec names at most {MAX_FILES} files and {MAX_TESTS} tests, and runs to at most {MAX_LINES} lines.",
-            "It names no file an open spec or another spec of the answer names, and needs only ids of the answer or open specs.",
+            "It names no file another spec of the answer names, and needs only ids of the answer or open specs.",
+            "It names a file open specs name only when it needs each of them: it is built once they land.",
+            "Cut the whole line: when its change reaches a file an open spec names, one spec needs that open spec.",
             f"The specs of the order: {', '.join(names) or '(none)'}",
-            f"Files open specs name: {', '.join(sorted(paths)) or '(none)'}",
+            f"Files open specs name: {holding(paths)}",
         ]
     )
 
 
 def _git(cwd: Path, *args: str) -> None:
-    done = subprocess.run(
-        ["git", "-C", str(cwd), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=GIT_TIMEOUT_SECONDS,
-    )
+    done = project.run(cwd, *args)
     if done.returncode != 0:
         raise cli.Refused(f"git {args[0]} in {cwd}: {done.stderr.strip()}")
 
@@ -232,7 +236,7 @@ class _Run:
         self.prompt: str = ""
         # The order and the files open specs name as the claim found them: what the ask's check sees.
         self.held: Order = Order("")
-        self.taken: set[str] = set()
+        self.taken: dict[str, set[str]] = {}
         self.ended: Cut | None = None
         self.asks: int = 0
 

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Rudnik's board: each box keeps a card on the project's remote, and `rudnik board` shows the plan, every box and every seat."
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["rudnik"]
+dependencies = ["rudnik", "cryptography>=42"]
 
 [project.entry-points."rudnik.ticks"]
 board = "rudnik_board"
@@ -13,6 +13,8 @@ board = "rudnik_board"
 board = "rudnik_board"
 show = "rudnik_board.show"
 logs = "rudnik_board.logs"
+answer = "rudnik_board.asks"
+health = "rudnik_board.health"
 
 [build-system]
 requires = ["hatchling>=1.27"]

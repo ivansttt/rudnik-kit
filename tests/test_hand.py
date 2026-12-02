@@ -40,7 +40,7 @@ from test_stops import (  # pyright: ignore[reportImplicitRelativeImport]
     _Walk,  # pyright: ignore[reportPrivateUsage]
 )
 
-from rudnik import cli, loop, order
+from rudnik import cli, loop, order, stops
 from rudnik.feature import Feature, Status
 
 NOTE = "use the old parser"
@@ -141,7 +141,7 @@ def _authors(status: Status) -> list[str]:
 
 
 def _stopped_unpushed(f: Feature, why: str) -> None:
-    """The stop written into f's status in one hold, as `loop.stop` writes it, and nothing pushed: a stop whose push
+    """The stop written into f's status in one hold, as `stops.stop` writes it, and nothing pushed: a stop whose push
     failed."""
     with f.hold() as status:
         status["stopped"] = {
@@ -357,7 +357,7 @@ def test_a_retry_of_what_this_box_does_not_hold_is_refused_or_released(
 
         # Another box takes the line of a feature stopped here under a new claim, and stops a spec this box never
         # held; no tick runs after.
-        _ = loop.stop(box.feature(lost), "blocked", "kit stops it here")
+        _ = stops.stop(box.feature(lost), "blocked", "kit stops it here")
         assert (box.line(lost) or [])[:3] == [BOX, "stopped", claims[lost]]
         box.set_line(
             {
@@ -430,7 +430,7 @@ def test_a_retry_reaches_the_holder_past_a_stale_status_here(
     try:
         # This box takes the spec and stops it; another box then holds the line, stopped under its own claim.
         _ = box.tick()
-        _ = loop.stop(box.feature(stale), "blocked", "kit stops it here")
+        _ = stops.stop(box.feature(stale), "blocked", "kit stops it here")
         status = box.status(stale)
         box.set_line({stale: [OTHER_BOX, "stopped", OTHER_CLAIM, "its", "why"]})
 
@@ -461,7 +461,7 @@ def test_a_retry_reaches_the_holder_past_a_status_here_that_owes_its_record(
         f = box.feature(owed)
         with f.hold() as held:
             held["finishing"] = loop.FINISHING_STARTS
-        loop._stop_finishing(f, loop.FINISHING_STARTS)  # pyright: ignore[reportPrivateUsage]
+        stops.stop_finishing(f, loop.FINISHING_STARTS)
         status = box.status(owed)
         box.set_line({owed: [OTHER_BOX, "stopped", OTHER_CLAIM, "its", "why"]})
 

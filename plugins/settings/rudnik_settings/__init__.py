@@ -14,7 +14,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from rudnik import conf, loop
+from rudnik import conf, stops
 
 EVERY_SECONDS = 600
 GIT_SECONDS = 120
@@ -122,7 +122,7 @@ def _commit(home: Path) -> str:
             _ = _out(home, "reset", "-q")
             return f"settings: {where} holds a line that looks like a token; nothing committed or pushed"
     if staged:
-        _ = _out(home, *IDENTITY, "commit", "-q", "-m", f"{loop.BOX} {time.strftime('%Y-%m-%d %H:%M', time.gmtime())}")  # fmt: skip
+        _ = _out(home, *IDENTITY, "commit", "-q", "-m", f"{stops.BOX} {time.strftime('%Y-%m-%d %H:%M', time.gmtime())}")  # fmt: skip
     return ""
 
 

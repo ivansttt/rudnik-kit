@@ -1,0 +1,23 @@
+records d881f8155c66104f357ba8f5f1dc587972226596
+tests/test_add.py  its record names specs/342-a-switched-kit-whose-loop-faults-within-the-hour-is-put-back.md
+tests/test_demo.py  its record names specs/342-a-switched-kit-whose-loop-faults-within-the-hour-is-put-back.md
+tests/test_doctor.py  its record names tests/test_update_release.py
+tests/test_doctor_misses.py  its record names tests/test_update_release.py
+tests/test_lock.py  its record names specs/342-a-switched-kit-whose-loop-faults-within-the-hour-is-put-back.md
+tests/test_lock_freeze.py  its record names specs/342-a-switched-kit-whose-loop-faults-within-the-hour-is-put-back.md
+tests/test_module_budget.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_plugins.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_rehearse.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_rehearse_plea_judged.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_sandbox.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_service.py  its record names tests/test_update_release.py
+tests/test_update_back.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_update_board.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_update_byhand_back.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_update_putback.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_update_release.py  the spec names it
+tests/test_update_switch.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_update_tests.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_update_trial.py  its record names plugins/update/rudnik_update/__init__.py
+tests/test_update_watch.py  the spec names it
+tests/test_workers_spread.py  its record names specs/342-a-switched-kit-whose-loop-faults-within-the-hour-is-put-back.md

@@ -4,7 +4,7 @@ import json
 import time
 import uuid
 
-from rudnik import loop
+from rudnik import stops
 
 from . import DONE, PART, ROOT, TAKEN, _git, _remote, _said
 
@@ -31,7 +31,7 @@ def post(
     for n, units in enumerate(units_by_part, start=1):
         x = f"{claim}-{n}"
         said = {
-            "asker": loop.BOX,
+            "asker": stops.BOX,
             "units": units,
             "base": base,
             "at": int(time.time()),

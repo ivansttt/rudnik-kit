@@ -34,7 +34,7 @@ from test_stops import (  # pyright: ignore[reportImplicitRelativeImport]
     _Walk,  # pyright: ignore[reportPrivateUsage]
 )
 
-from rudnik import conf, feature, loop, order, plan
+from rudnik import conf, feature, order, plan
 
 LANDS = "001-it-lands"
 STOPS = "002-it-stops"
@@ -150,7 +150,7 @@ def test_every_record_of_a_whole_walk_fits_the_contract(
             feature.log(box.name, STOPS, "gate", seconds=1)
         with pytest.raises(ValueError):
             held.log("stop", code="other", why="the test's own stop", round=0)
-        assert "other" not in loop.STOPS
+        assert "other" not in ledger.STOPS
         assert feature.records(box.name) == records
     finally:
         _end_ours(box.tmp)

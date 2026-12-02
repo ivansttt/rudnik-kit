@@ -1,0 +1,1 @@
+rudnik +54 a Claude seat is read from a 1-token message's rate-limit headers first

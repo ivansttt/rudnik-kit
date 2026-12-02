@@ -1,0 +1,19 @@
+records 5604c7622c1d6571f2a85499f8922421a7841d60
+tests/test_add.py  its record names tests/test_analysers.py
+tests/test_analysers.py  the spec names it
+tests/test_analysers_sandbox.py  the spec names it
+tests/test_demo.py  its record names tests/test_analysers.py
+tests/test_doctor.py  its record names tests/test_analysers.py
+tests/test_doctor_misses.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_lock.py  its record names tests/test_analysers.py
+tests/test_lock_freeze.py  its record names tests/test_analysers.py
+tests/test_module_budget.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_rehearse.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_rehearse_plea_judged.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_sandbox.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_service.py  its record names tests/test_analysers.py
+tests/test_update_board.py  its record names tests/test_update_board.py
+tests/test_update_release.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_update_switch.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_update_trial.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_workers_spread.py  its record names tests/test_analysers.py

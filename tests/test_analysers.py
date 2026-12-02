@@ -4,7 +4,7 @@ one (spec 91: the shell and type readers, and basedpyright's whole-project runs 
 whose `check` reads Java with PMD's rules and whose `cpd` finds copies across every Java file; spec 172: a stand-in `semgrep`
 reading C# and Java, one registry config a language; spec 279: a stand-in `gitleaks` that, like the real one, reads only the
 first path it is given and honours the branch's .gitleaksignore and gitleaks:allow unless told not to, and a stand-in
-`osv-scanner` naming a lockfile's known vulnerabilities)."""
+`osv-scanner` naming a lockfile's known vulnerabilities). Spec 310: no table runs semgrep, so its stand-in is never run."""
 
 import json
 import os
@@ -26,6 +26,19 @@ import kit
 
 JUDGES = "rudnik.judges"
 COULD_NOT_RUN = "analyser ruff could not run: "
+FLEET_TOOLS = (
+    "actionlint",
+    "hadolint",
+    "biome",
+    "sqlfluff",
+    "squawk",
+    "trivy",
+    "pylint",
+    "vulture",
+    "lizard",
+    "trufflehog",
+    "jscpd",
+)  # spec 325, spec 353, spec 354
 ANALYSERS = (
     "ruff",
     "shellcheck",
@@ -34,6 +47,7 @@ ANALYSERS = (
     "semgrep",
     "gitleaks",
     "osv-scanner",
+    *FLEET_TOOLS,
 )
 NO_LEAKS = "#!/bin/sh\necho '[]'\n"
 
@@ -417,6 +431,20 @@ def _judge_with(
             monkeypatch.delenv(name)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
+    # Spec 309's sandbox tables build the branch in the gate's sandbox: these walks read the files with no sandbox, so on
+    # this machine (spec 324).
+    config = Path(env["RUDNIK_CONFIG"])
+    config.mkdir(exist_ok=True)
+    # Spec 325's, 353's and 354's tables read only where a walk gives their stand-in.
+    unread = [
+        n
+        for n in ("error-prone", "spotbugs", "roslyn", *FLEET_TOOLS)
+        if n not in scripts
+    ]
+    off = 'sandbox = "none"\n' + "".join(
+        f"[analysers.{n}]\nfiles = []\n" for n in unread
+    )
+    _ = (config / "config.toml").write_text(off, encoding="utf-8")
     stand_in = tmp_path / "bin"
     monkeypatch.setenv("PATH", os.pathsep.join([str(stand_in), str(programs)]))
     stand_in.mkdir(exist_ok=True)
@@ -499,8 +527,8 @@ def test_only_a_finding_the_branch_added_blocks(
     # new file's F841 and the new undefined name (the old possibly-unbound one moved down two lines stays old, the one in
     # the file the branch left alone is not the branch's) and the new unused private field (the old unused local moved down two
     # lines stays old); the new E501, unknown member type, SC2086, println and each new copy are notes, a copy naming the
-    # other, but none at Lib.java, which the branch did not change. Semgrep blocks nothing: its new C# and Java findings are
-    # notes (the old C# one moved down two lines stays old).
+    # other, but none at Lib.java, which the branch did not change. Semgrep never runs (spec 310): its stand-in's markers in
+    # Program.cs and App.java give no note.
     ruff.write_text(RUFF.format(python=sys.executable), encoding="utf-8")
     ruff.chmod(0o755)
     blocking, notes = judged()
@@ -525,43 +553,21 @@ def test_only_a_finding_the_branch_added_blocks(
         f"App.java:{again} {copy} App.java:{twice}",
         f"App.java:{_row(HEAD_APP, '    int triple')} {copy} Lib.java:{_row(LIB, '    int triple')}",
     ]
-    semgrep_notes = [
-        f'Program.cs:{_row(HEAD_CS, "        Console")} ANALYSER semgrep-csharp csharp.b Console.WriteLine("hi");',
-        f'App.java:{_row(HEAD_APP, "    String name")} ANALYSER semgrep-java java.c String name() {{ return "app"; }}',
-    ]
     long = f'mod.py:{_row(HEAD_MOD, "LONG")} ANALYSER ruff E501 LONG = "a line the stand-in calls too long"'
-    assert sorted(notes) == sorted([long, *type_and_shell, *java, *semgrep_notes]), (
-        notes
-    )
+    assert sorted(notes) == sorted([long, *type_and_shell, *java]), notes
+    assert not any("semgrep" in note for note in notes), notes
+    assert not scans.exists(), "semgrep ran"
 
-    # semgrep reads one language a run, from the registry's config for it: p/csharp only Program.cs, p/java only App.java.
-    scanned = [
-        json.loads(line) for line in scans.read_text(encoding="utf-8").splitlines()
-    ]
-    assert {run["config"] for run in scanned} == {"p/csharp", "p/java"}, scanned
-    assert all(
-        run["files"]
-        == {"p/csharp": ["Program.cs"], "p/java": ["App.java"]}[run["config"]]
-        for run in scanned
-    ), scanned
-
-    # basedpyright reads the whole project: once in the tree on the head's .py files, once elsewhere (the unpacked base) on
-    # the base's, which name the deleted file the head's do not.
+    # basedpyright reads the whole project: once on the head's .py files, once on the base's, which name the deleted file
+    # the head's do not; each in a copy, never in the tree (spec 324).
     logged = [
         json.loads(line) for line in runs.read_text(encoding="utf-8").splitlines()
     ]
-    at_head = [
-        run["files"] for run in logged if Path(run["cwd"]).resolve() == tree.resolve()
-    ]
-    at_base = [
-        run["files"] for run in logged if Path(run["cwd"]).resolve() != tree.resolve()
-    ]
-    assert [sorted(files) for files in at_head] == [
-        ["extra.py", "mod.py", "still.py", "typed.py"]
+    assert sorted(sorted(run["files"]) for run in logged) == [
+        ["extra.py", "mod.py", "still.py", "typed.py"],
+        ["gone.py", "mod.py", "still.py", "typed.py"],
     ], logged
-    assert [sorted(files) for files in at_base] == [
-        ["gone.py", "mod.py", "still.py", "typed.py"]
-    ], logged
+    assert all(Path(run["cwd"]).resolve() != tree.resolve() for run in logged), logged
 
     # A ruff that is not on PATH, or that prints no JSON, never blocks: one note says it could not run, beside the others'.
     for missing in (True, False):
@@ -574,11 +580,11 @@ def test_only_a_finding_the_branch_added_blocks(
         assert sorted(blocking) == sorted([undefined, field]), (missing, blocking)
         failed = [note for note in notes if note.startswith(COULD_NOT_RUN)]
         assert len(failed) == 1 and sorted(set(notes) - set(failed)) == sorted(
-            type_and_shell + java + semgrep_notes
+            type_and_shell + java
         ), (missing, notes)
 
-    # A pmd or semgrep that is not on PATH never blocks: pmd, cpd and each semgrep entry say so in a note, and their findings
-    # are gone.
+    # A pmd that is not on PATH never blocks: pmd and cpd say so in a note, and their findings are gone; with semgrep gone too,
+    # no note names it.
     pmd.unlink()
     semgrep.unlink()
     _ = ruff.write_text(RUFF.format(python=sys.executable), encoding="utf-8")
@@ -586,9 +592,6 @@ def test_only_a_finding_the_branch_added_blocks(
     assert sorted(blocking) == sorted(python), blocking
     not_on_path = [
         f"analyser {name} could not run: pmd is not on PATH" for name in ("pmd", "cpd")
-    ] + [
-        f"analyser {name} could not run: semgrep is not on PATH"
-        for name in ("semgrep-csharp", "semgrep-java")
     ]
     assert sorted(notes) == sorted([long, *type_and_shell, *not_on_path]), notes
 
@@ -741,6 +744,89 @@ os.execv(sys.argv[0] + "-real", [sys.argv[0] + "-real", *sys.argv[1:]])
 """
 
 
+# A stand-in for spec 325's readers, by the name it runs as: for each line of a file it reads holding its name in capitals
+# and a rule (`HADOLINT DL3007`), a finding in its output's shape: hadolint's JSON list, squawk's (its lines from 0),
+# sqlfluff's (a record per file, its violations under it) and trivy's SARIF, which reads every file under the folder it is
+# given, never a list.
+READS = """#!{python}
+import json, os, sys
+tool = os.path.basename(sys.argv[0])
+names = [a for a in sys.argv[1:] if os.path.isfile(a)]
+if tool == "trivy":
+    names = [os.path.relpath(os.path.join(d, f)) for d, _, fs in os.walk(sys.argv[-1]) for f in fs]
+mark = tool.upper() + " "
+hits = [(p, n, line.split(mark)[1].strip()) for p in names
+        for n, line in enumerate(open(p, encoding="utf-8"), start=1) if mark in line]
+if tool == "hadolint":
+    out = [{{"file": p, "line": n, "code": r, "level": "warning", "message": "pin the image"}} for p, n, r in hits]
+elif tool == "squawk":
+    out = [{{"file": p, "line": n - 1, "rule_name": r, "level": "Warning", "message": "locks the table"}} for p, n, r in hits]
+elif tool == "sqlfluff":
+    out = [{{"filepath": p, "violations": [{{"start_line_no": n, "code": r, "description": "keywords in capitals"}}
+            for q, n, r in hits if q == p]}} for p in names]
+else:
+    out = {{"version": "2.1.0", "runs": [{{"results": [
+        {{"ruleId": r, "level": "error", "message": {{"text": "runs as root"}},
+          "locations": [{{"physicalLocation": {{"artifactLocation": {{"uri": p}}, "region": {{"startLine": n}}}}}}]}}
+        for p, n, r in hits]}}]}}
+print(json.dumps(out))
+sys.exit(1 if hits and tool != "trivy" else 0)
+"""
+
+
+def test_the_fleets_other_reading_tools_note_and_block_only_what_the_branch_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 325: hadolint on a Dockerfile in a folder, squawk on a migration (its lines from 0), sqlfluff (its violations
+    under their file's record) and trivy (the whole revision, SARIF) each give only the finding the branch added:
+    hadolint's, squawk's and sqlfluff's a note, trivy's a block; an old one that moved down stays old, and trivy's finding
+    in a file the branch left alone is not read."""
+    judge = _judge_with(
+        tmp_path,
+        monkeypatch,
+        gitleaks=NO_LEAKS,
+        hadolint=READS,
+        squawk=READS,
+        sqlfluff=READS,
+        trivy=READS,
+    )
+    docker = "FROM debian # HADOLINT DL3007\n"
+    migration = "ALTER TABLE t ADD COLUMN a int; -- SQUAWK adding-required-field\n"
+    compose = "user: root # TRIVY KSV012\n"
+    query = "SELECT a FROM t; -- SQLFLUFF LT01\n"
+    tree = tmp_path / "tree"
+    base, head = _base_and_head(
+        tree,
+        {
+            "app/Dockerfile": docker,
+            "db/migrations/001.sql": migration,
+            "db/report.sql": query,
+            "deploy/compose.yaml": compose,
+            "other.yaml": compose,
+        },
+        {
+            "app/Dockerfile": "# a comment\n"
+            + docker
+            + "FROM alpine # HADOLINT DL3006\n",
+            "db/migrations/001.sql": "\n"
+            + migration
+            + "CREATE INDEX i ON t (a); -- SQUAWK require-concurrent-index\n",
+            "db/report.sql": "\n" + query + "select b from t; -- SQLFLUFF CP01\n",
+            "deploy/compose.yaml": compose + "privileged: true # TRIVY KSV017\n",
+        },
+    )
+
+    blocking, notes = judge("kit-project", "readers", tree, base, head)
+    assert blocking == ["deploy/compose.yaml:2 ANALYSER trivy KSV017 runs as root"], (
+        blocking
+    )
+    assert sorted(notes) == [
+        "app/Dockerfile:3 ANALYSER hadolint DL3006 pin the image",
+        "db/migrations/001.sql:3 ANALYSER squawk require-concurrent-index locks the table",
+        "db/report.sql:3 ANALYSER sqlfluff CP01 keywords in capitals",
+    ], notes
+
+
 def test_a_changed_path_that_looks_like_an_option_is_still_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -791,3 +877,192 @@ def test_a_package_swapped_for_another_with_its_vulnerability_is_new(
         "requirements.txt:0 ANALYSER osv-scanner GHSA-old-1 flask 1.0.0: known flaw PYSEC-2020-31"
     ], blocking
     assert notes == [], notes
+
+
+# A stand-in for spec 353's readers, by the name it runs as. pylint names a cycle for each `# CYCLE <a> -> <b>` line of the
+# files it reads, once, as the real one does: at the last file it read, by its module under src/. vulture names an unused
+# function for each `# DEAD` line and an unused import for each `# IMPORT` line; lizard a function over its complexity bar
+# for each `// TANGLED` line. Each exits as its real one does on a finding: pylint 8, vulture 3, lizard 1.
+PYTHON_READS = """#!{python}
+import json, os, re, sys
+tool = os.path.basename(sys.argv[0])
+names = [a for a in sys.argv[1:] if os.path.isfile(a)]
+lines = [(p, n, line) for p in names for n, line in enumerate(open(p, encoding="utf-8"), start=1)]
+if tool == "pylint":
+    cycles = sorted({{line.split("# CYCLE ")[1].strip() for _, _, line in lines if "# CYCLE " in line}})
+    module = names[-1].removeprefix("src/").removesuffix(".py").replace("/", ".")
+    print(json.dumps([{{"type": "refactor", "module": module, "obj": "", "line": 1, "column": 0, "path": names[-1],
+        "symbol": "cyclic-import", "message": "Cyclic import (" + c + ")", "message-id": "R0401"}} for c in cycles]))
+    sys.exit(8 if cycles else 0)
+if tool == "vulture":
+    said = [p + ":" + str(n) + ": unused function '" + re.search(r"def (\\w+)", line).group(1) + "' (60% confidence)"
+            for p, n, line in lines if "# DEAD" in line]
+    said += [p + ":" + str(n) + ": unused import 'json' (90% confidence)" for p, n, line in lines if "# IMPORT" in line]
+    print("\\n".join(said))
+    sys.exit(3 if said else 0)
+said = [p + ":" + str(n) + ": warning: tangled has 20 NLOC, 18 CCN, 165 token, 1 PARAM, 20 length, 0 ND"
+        for p, n, line in lines if "// TANGLED" in line]
+print("\\n".join(said))
+sys.exit(1 if said else 0)
+"""
+
+
+def test_import_cycles_dead_code_and_complexity_the_branch_added_are_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 353: pylint (every Python file; its cycle said at the file it read last, src/shop/zz.py, which the branch left
+    alone), vulture (every Python file) and lizard (a TypeScript file) each note only what the branch added, blocking
+    nothing: the new cycle at both its changed modules, an old cycle and an old dead function that moved down stay old, and
+    vulture's unused import is ruff's alone."""
+    judge = _judge_with(
+        tmp_path,
+        monkeypatch,
+        gitleaks=NO_LEAKS,
+        ruff=NO_LEAKS,
+        basedpyright="#!/bin/sh\necho '{{\"generalDiagnostics\": []}}'\n",
+        pylint=PYTHON_READS,
+        vulture=PYTHON_READS,
+        lizard=PYTHON_READS,
+    )
+    old = "def stale():  # DEAD\n    return 1\n"
+    tree = tmp_path / "tree"
+    base, head = _base_and_head(
+        tree,
+        {
+            "src/shop/__init__.py": "",
+            "src/shop/a.py": "from shop import b  # CYCLE shop.a -> shop.b\n",
+            "src/shop/cart.py": old,
+            "src/shop/price.py": "RATE = 2\n",
+            "src/shop/zz.py": "",
+            "web/report.ts": "export const x = 1;\n",
+        },
+        {
+            "src/shop/a.py": "\nfrom shop import b  # CYCLE shop.a -> shop.b\n",
+            "src/shop/cart.py": "import json  # IMPORT\nfrom shop import price  # CYCLE shop.cart -> shop.price\n\n"
+            + old
+            + "\ndef fresh():  # DEAD\n    return 2\n",
+            "src/shop/price.py": "from shop import cart\nRATE = 2\n",
+            "web/report.ts": "export const x = 1;\nfunction tangled(n: number) {} // TANGLED\n",
+        },
+    )
+
+    blocking, notes = judge("kit-project", "python-readers", tree, base, head)
+    assert blocking == [], blocking
+    cycle = "ANALYSER pylint cyclic-import Cyclic import (shop.cart -> shop.price)"
+    assert sorted(notes) == [
+        f"src/shop/cart.py:0 {cycle}",
+        "src/shop/cart.py:7 ANALYSER vulture unused-function unused function 'fresh' (60% confidence)",
+        f"src/shop/price.py:0 {cycle}",
+        "web/report.ts:2 ANALYSER lizard CCN tangled has cyclomatic complexity 18",
+    ], notes
+
+
+def test_pylint_output_that_is_not_its_json_list_is_a_could_not_run_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 353: a pylint that exits 0 printing an object, a JSON string or nothing for its JSON list is never read as a
+    clean scan: it blocks nothing and one note says it could not run."""
+    tree = tmp_path / "tree"
+    made: tuple[str, str] | None = None
+    for n, printed in enumerate(("{{}}", '""', "")):
+        (tmp_path / str(n)).mkdir()
+        judge = _judge_with(
+            tmp_path / str(n),
+            monkeypatch,
+            gitleaks=NO_LEAKS,
+            ruff=NO_LEAKS,
+            basedpyright="#!/bin/sh\necho '{{\"generalDiagnostics\": []}}'\n",
+            pylint=f"#!/bin/sh\nprintf '%s' '{printed}'\n",
+            vulture=PYTHON_READS,
+            lizard=PYTHON_READS,
+        )
+        # The repo is made after the judge's home, whose git identity commits it: the gate has no global one.
+        if made is None:
+            made = _base_and_head(
+                tree, {"src/a.py": "A = 1\n"}, {"src/a.py": "A = 2\n"}
+            )
+        base, head = made
+        blocking, notes = judge("kit-project", "pylint-shape", tree, base, head)
+        assert blocking == [], (printed, blocking)
+        said = [note for note in notes if "pylint" in note]
+        assert len(said) == 1, (printed, notes)
+        assert said[0].startswith(
+            "analyser pylint could not run: its output is not pylint's JSON: "
+        ), (printed, notes)
+
+
+# A stand-in trufflehog: a `--json` line for each `LIVE-<word>` (a key its provider accepts) and `ODD-<word>` (one it
+# could not check, its VerificationError quoting the key) on a line of the files it is given, as the real one, the key in
+# Raw; it exits 0 with its secrets. A stand-in jscpd: like the real one it writes its json report to jscpd-report.json in
+# the --output folder alone, one pair for every two lines carrying the same `# COPY <name>` marker, and prints its chatter.
+TRUFFLEHOG = """#!{python}
+import json, re, sys
+for name in [a for a in sys.argv[1:] if not a.startswith("-") and a != "filesystem"]:
+    for row, line in enumerate(open(name, encoding="utf-8"), start=1):
+        for kind, key in re.findall(r"(LIVE|ODD)-([a-z]+)", line):
+            said = {{"SourceMetadata": {{"Data": {{"Filesystem": {{"file": name, "line": row}}}}}}, "DetectorName": "AWS",
+                    "Verified": kind == "LIVE", "Raw": kind + "-" + key}}
+            if kind == "ODD":
+                said["VerificationError"] = "403 for " + said["Raw"]
+            print(json.dumps(said))
+"""
+JSCPD = """#!{python}
+import json, os, sys
+args = sys.argv[1:]
+out = args[args.index("--output") + 1]
+marks = {{}}
+for name in [a for a in args if os.path.isfile(a)]:
+    for row, line in enumerate(open(name, encoding="utf-8"), start=1):
+        if "# COPY " in line:
+            marks.setdefault(line.split("# COPY ")[1].strip(), []).append({{"name": name, "start": row, "end": row}})
+pairs = [{{"format": "typescript", "lines": 12, "tokens": 80, "firstFile": a, "secondFile": b}}
+         for at in marks.values() for a, b in zip(at, at[1:])]
+os.makedirs(out, exist_ok=True)
+json.dump({{"duplicates": pairs, "statistics": {{}}}}, open(os.path.join(out, "jscpd-report.json"), "w"))
+print("Detection time: 1ms")
+"""
+
+
+def test_a_live_secret_blocks_and_a_copy_the_branch_made_is_a_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 354: trufflehog on each changed file blocks a verified secret the branch added and notes one it could not
+    check, naming neither key; one the base held stays old, and one swapped for another on its line is new. jscpd reads
+    every file of its globs, so a copy the branch made of a file it left alone is a note at the changed file alone, and an
+    old copy stays old.
+    Without jscpd its `sh -c` script says jscpd is not on PATH."""
+    judge = _judge_with(
+        tmp_path, monkeypatch, gitleaks=NO_LEAKS, trufflehog=TRUFFLEHOG, jscpd=JSCPD
+    )
+    tree = tmp_path / "tree"
+    base, head = _base_and_head(
+        tree,
+        {
+            "deploy.env": "KEY=LIVE-old\n",
+            "prod.env": "KEY=LIVE-old\n",
+            "web/a.ts": "let a = 1; # COPY sum\nlet b = 1; # COPY old\n",
+            "web/b.ts": "let b = 1; # COPY old\n",
+        },
+        {
+            "deploy.env": "# keys\nKEY=LIVE-old\nNEW=LIVE-new\nTRY=ODD-one\n",
+            "prod.env": "KEY=LIVE-swap\n",
+            "web/b.ts": "\nlet b = 1; # COPY old\nlet a = 1; # COPY sum\n",
+        },
+    )
+
+    blocking, notes = judge("kit-project", "secrets-and-copies", tree, base, head)
+    live = "ANALYSER trufflehog trufflehog-verified AWS: live (secret sha256"
+    assert sorted(blocking) == [
+        f"deploy.env:3 {live} 7917bae94d9c)",
+        f"prod.env:1 {live} 1d3538a0619e)",
+    ], blocking
+    assert sorted(notes) == [
+        "deploy.env:4 ANALYSER trufflehog trufflehog-unknown AWS: unchecked (secret sha256 02de58b4a4c8)",
+        "web/b.ts:3 ANALYSER jscpd duplicate 12 lines (80 tokens) also at web/a.ts:1",
+    ], notes
+    said = "".join(blocking + notes)
+    assert "LIVE-" not in said and "ODD-" not in said, (blocking, notes)
+
+    (tmp_path / "bin" / "jscpd").unlink()
+    _, notes = judge("kit-project", "secrets-and-copies", tree, base, head)
+    assert "analyser jscpd could not run: jscpd is not on PATH" in notes, notes

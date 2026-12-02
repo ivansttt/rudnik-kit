@@ -232,8 +232,14 @@ def test_a_judged_head_lands_in_one_commit_with_its_order_line_and_its_trailers(
     assert record["reviewer"] == "openai"
     assert _seconds(record["waited"]) == 130, record
 
-    # The push done and the folder put back as before it: found again, nothing pushed, one record.
+    # The push done and the folder put back as before it: found again, nothing pushed, one record. The builder's
+    # home holds a read-only module cache, as `go mod download` leaves one: the folder goes all the same (spec 362).
     _ = shutil.copytree(backup, f.folder, symlinks=True)
+    cache = f.homes / "build" / "go" / "pkg" / "mod" / "example.com" / "m@v1.0.0"
+    cache.mkdir(parents=True)
+    (cache / "go.mod").write_text("module example.com/m\n", "utf-8")
+    for folder in (cache, *cache.parents[:3]):
+        folder.chmod(0o555)
     answer = land.land(f)
     assert answer.split()[0] == "landed", answer
     assert _main(remote) == landed

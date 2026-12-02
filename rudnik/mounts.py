@@ -22,6 +22,10 @@ CSV_SPECIAL = (",", '"', "\n", "\r")
 # A mount's source is the kit's own link to the folder, named by hex alone: a folder's name is text the runtime's
 # parser would read (docker refuses a value that ends in a space), so it never reaches the runtime.
 MOUNT_LINKS = "rudnik-mounts-{uid}"
+MOUNT_LINKS_LOCK = "links"  # held to give a run a link and to take one, so the tidy never takes a link just given
+TOOLS = (
+    "/opt/rudnik-tools"  # where a run sees the kit's tools folder, read-only (spec 309)
+)
 MOUNT_LINK_HEX = 32
 CONTAINER_FILE_TYPE = "container_file_t"
 PRIVATE_MODE_BITS = 0o077
@@ -40,7 +44,7 @@ RENDER_NODE = "--device=/dev/dri"
 NVIDIA_GPU = {"podman": "--device=nvidia.com/gpu=all", "docker": "--gpus=all"}
 
 
-def _image(table: conf.Table, name: str | None) -> str:
+def image(table: conf.Table, name: str | None) -> str:
     """The tag project name runs: its own, built from the base its main names, else the default; never another."""
     base, node = (base_of(name), node_of(name)) if name else (None, None)
     if name and (base is not None or node is not None):
@@ -66,7 +70,7 @@ def _image(table: conf.Table, name: str | None) -> str:
     return image
 
 
-def _project(tree: Path) -> str | None:
+def project_of(tree: Path) -> str | None:
     """The project of a tree under <state>/<project>/features/, else None."""
     match tree.relative_to(conf.state_dir().resolve()).parts:
         case (name, "features", _, *_):
@@ -105,11 +109,11 @@ def node_of(name: str) -> str | None:
 
 
 def gives_gpu() -> bool:
-    """Whether a gate or build gets an NVIDIA GPU or WSL's dxg from _gpu: a render node alone is no GPU (spec 197)."""
-    return any(option != RENDER_NODE for option in _gpu("podman", conf.load()))
+    """Whether a gate or build gets an NVIDIA GPU or WSL's dxg from gpu: a render node alone is no GPU (spec 197)."""
+    return any(option != RENDER_NODE for option in gpu("podman", conf.load()))
 
 
-def _gpu(runtime: str, table: conf.Table) -> list[str]:
+def gpu(runtime: str, table: conf.Table) -> list[str]:
     """The options that hand the gate or a build each GPU device found under DEVICE_ROOT, unless [devices] gpu = false."""
     devices, found = table.get("devices"), conf.found().get("machine")
     machine = found if conf.is_table(found) else {}
@@ -136,7 +140,19 @@ def _cdi_names_nvidia() -> bool:
     return False
 
 
-def _mount(runtime: str, folder: Path, target: str, *, read_only: bool) -> str:
+def tools_args(runtime: str, tools: Path | None) -> list[str]:
+    """The options that mount tools, a folder inside the state, read-only at TOOLS and name it by RUDNIK_TOOLS (spec 309);
+    none when tools is None. A run with no container (sandbox = "none") is never given tools: gate.check refuses it."""
+    if tools is None:
+        return []
+    real, state = tools.resolve(), conf.state_dir().resolve()
+    if real == state or not real.is_relative_to(state):
+        raise ValueError(f"{tools}: a sandbox mounts only a folder inside {state}")
+    bind = mount(runtime, real, TOOLS, read_only=True)
+    return ["--mount", bind, "--env", f"RUDNIK_TOOLS={TOOLS}"]
+
+
+def mount(runtime: str, folder: Path, target: str, *, read_only: bool) -> str:
     """A bind mount of folder as `--mount` takes it, its source the kit's link to folder, never folder's own name.
 
     Podman relabels it for SELinux; docker's `--mount` has no such key.
@@ -171,24 +187,29 @@ def _label_for_containers(folder: Path) -> None:
 
 
 def _link_to(folder: Path) -> Path:
-    """The kit's link to folder, named by the hash of its path; the kernel follows it when the bind is made."""
-    links = _links_folder()
+    """The kit's link to folder, named by the hash of its path; the kernel follows it when the bind is made.
+
+    A link kept is stamped now, under the lock the daily tidy takes links under, which takes one a day old (spec 317).
+    """
+    links = links_folder()
     name = hashlib.sha256(os.fsencode(folder)).hexdigest()[:MOUNT_LINK_HEX]
     link = links / name
-    with suppress(FileNotFoundError):
-        if link.readlink() == folder:
-            return link
-    staged = links / f".{name}.{secrets.token_hex(6)}"
-    staged.symlink_to(folder, target_is_directory=True)
-    try:
-        staged.replace(link)
-    except OSError:
-        staged.unlink(missing_ok=True)
-        raise
+    with conf.locked(links / MOUNT_LINKS_LOCK):
+        with suppress(FileNotFoundError):
+            if link.readlink() == folder:
+                os.utime(link, follow_symlinks=False)
+                return link
+        staged = links / f".{name}.{secrets.token_hex(6)}"
+        staged.symlink_to(folder, target_is_directory=True)
+        try:
+            staged.replace(link)
+        except OSError:
+            staged.unlink(missing_ok=True)
+            raise
     return link
 
 
-def _links_folder() -> Path:
+def links_folder() -> Path:
     """The private folder of the kit's mount links, outside the state, so no container sees or changes one."""
     links = _links_place() / MOUNT_LINKS.format(uid=os.getuid())
     with suppress(FileExistsError):

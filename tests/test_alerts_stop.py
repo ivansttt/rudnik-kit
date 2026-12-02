@@ -23,7 +23,7 @@ if str(HERE) not in sys.path:
 
 import kit
 
-from rudnik import cli, conf, feature, loop, ticks
+from rudnik import cli, conf, feature, loop, stops, ticks
 from rudnik.verbs.version import declared_version
 
 OFF = "RUDNIK_NO_ALERTS"
@@ -356,10 +356,11 @@ def test_a_stop_reaches_the_phone_once_and_a_wait_never(
         assert "rudnik: a test message" in (test.title, test.body), test
         assert test.headers.get("priority") == "high", test
 
-        # Bounded growth: the plug-in grows by at most 15 lines over main's 155 (spec 189) and 6 for unset() (spec 219);
+        # Bounded growth: the plug-in grows by at most 15 lines over main's 155 (spec 189), 6 for unset() (spec 219) and 6
+        # for Web Push (spec 364);
         # rudnik/ only by the grants of its module budget.
         plugin = HERE.parent / "plugins" / "alerts" / "rudnik_alerts" / "__init__.py"
-        assert len(plugin.read_text(encoding="utf-8").splitlines()) <= 176, plugin
+        assert len(plugin.read_text(encoding="utf-8").splitlines()) <= 182, plugin
 
         # The fleet (spec 169): the board installed beside alerts, a project with a remote. A first tick pushes this home's
         # card (alerts ticks before the board) and, alone and live, sends nothing.
@@ -399,7 +400,7 @@ def test_a_stop_reaches_the_phone_once_and_a_wait_never(
             return [(r.title, r.headers.get("priority")) for r in got]
 
         # Both sort after this home's `<box>-<id>`: a card ten minutes old, and a live one on a kit behind this home's.
-        mute, old = f"{loop.BOX}-mute", f"{loop.BOX}-old"
+        mute, old = f"{stops.BOX}-mute", f"{stops.BOX}-old"
         push(mute, "22222222", 600)
         push(old, "33333333", 0, BEHIND)
         assert said(tick(fleet)) == [(f"{fleet}: {mute} is silent", "high")]
@@ -421,8 +422,8 @@ def test_a_stop_reaches_the_phone_once_and_a_wait_never(
         assert said(tick(fleet)) == [(f"{fleet}: {old} is silent", "high")]
 
         # A live card that sorts before this home's sends from now on: a new silent card sends nothing from here.
-        push(loop.BOX, "00000000", 0)
-        push(f"{loop.BOX}-gone", "44444444", 600)
+        push(stops.BOX, "00000000", 0)
+        push(f"{stops.BOX}-gone", "44444444", 600)
         assert tick(fleet) == []
         assert tick(fleet) == []
 

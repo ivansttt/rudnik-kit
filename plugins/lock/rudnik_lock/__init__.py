@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from rudnik import build, cli, conf, creds, gate, loop, order, project, role, spec
+from rudnik import build, cli, conf, creds, gate, order, project, role, spec, stops
 from rudnik.verbs import retry
 
 NOT_LOCKED = "its tests are not locked yet"
@@ -131,13 +131,8 @@ def main(args: list[str]) -> int:
 def _tested(name: str, each: str) -> str | None:
     """The spec's text at origin/main when its ## Files names a test path; None otherwise. Read as git's bytes
     with no newline translation, so _sha256 of it is the hash of the spec's bytes (CRLF included)."""
-    done = subprocess.run(
-        ["git", "-C", str(project.main(name)), "show", f"origin/main:specs/{each}.md"],
-        env=project.env(name),
-        capture_output=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
-    )
+    shown = f"origin/main:specs/{each}.md"
+    done = project.raw(project.main(name), "show", shown, env=project.env(name))
     if done.returncode != 0:
         return None
     text = done.stdout.decode("utf-8", errors=EXACT)
@@ -226,7 +221,7 @@ def _lock(name: str, each: str, text: str, old: str | None) -> None:
     url = _run(name, project.main(name), "config", "--get", "remote.origin.url")
     clone = folder / "clone"
     try:
-        _clone(name, main_commit, clone)
+        gate.clone(project.main(name), main_commit, clone)
         _ = _run(name, clone, "remote", "set-url", "origin", url)
         claim = _claim(name, each, clone)
         if claim is None:
@@ -262,7 +257,7 @@ def _reprove(name: str, each: str, text: str) -> None:
     main_commit = _run(name, project.main(name), "rev-parse", "origin/main")
     clone = folder / "clone"
     try:
-        _clone(name, main_commit, clone)
+        gate.clone(project.main(name), main_commit, clone)
         _prove(name, clone, main_commit, _test_paths(text))
     except _Aside as why:
         _unlocked(name, each, why)
@@ -278,7 +273,7 @@ def _claim(name: str, each: str, clone: Path) -> str | None:
     """The claim this box pushed for the spec; None when another box's claim is under an hour old."""
     empty = _run(name, clone, "hash-object", "-w", "-t", "tree", "--stdin", stdin="")
     started = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    said = json.dumps({"box": loop.BOX, "started": started})
+    said = json.dumps({"box": stops.BOX, "started": started})
     claim, ref = _run(name, clone, "commit-tree", empty, "-m", said), f"{LOCKING}{each}"
     if _push(name, clone, f"--force-with-lease={ref}:", f"{claim}:{ref}"):
         return claim
@@ -299,7 +294,7 @@ def _written(name: str, each: str, text: str, main_commit: str, clone: Path) -> 
     if _probed(name) is None:
         _prove(name, clone, main_commit, paths)
     tree = folder / "tree"
-    _clone(name, main_commit, tree)
+    gate.clone(project.main(name), main_commit, tree)
     (folder / "homes").mkdir(mode=0o700, exist_ok=True)
     got = role.ask(
         "build",
@@ -544,25 +539,6 @@ def _refuse(name: str, each: str, line: str) -> None:
     _say(name, f"lock {each} refused {count}: {line}")
 
 
-def _clone(name: str, commit: str, where: Path) -> None:
-    """A clone of the project's clone at commit that owns its objects."""
-    shutil.rmtree(where, ignore_errors=True)
-    source = str(project.main(name))
-    _ = _run(
-        name,
-        None,
-        "clone",
-        "-q",
-        "--no-local",
-        "--no-hardlinks",
-        "--no-checkout",
-        source,
-        str(where),
-    )
-    _ = _run(name, where, "fetch", "-q", "--no-tags", "origin", commit)
-    _ = _run(name, where, "checkout", "-q", "--detach", commit)
-
-
 def _push(name: str, clone: Path, *args: str) -> bool:
     """Whether the push to the remote went through; a lease rejected is False."""
     return _git(name, clone, "push", "-q", "origin", *args).returncode == 0
@@ -579,14 +555,8 @@ def _run(name: str, where: Path | None, *args: str, stdin: str | None = None) ->
 def _git(
     name: str, where: Path | None, *args: str, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *(["-C", str(where)] if where is not None else []), *args],
-        env={**project.env(name), **gate.MERGE_IDENTITY},
-        input=stdin,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
+    return project.run(
+        where, *args, env=project.env(name) | project.IDENTITY, stdin=stdin
     )
 
 

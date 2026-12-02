@@ -21,7 +21,7 @@ for path in (HERE, ROOT):
 
 import kit
 
-from rudnik import cli, conf, feature, loop, project, sandbox
+from rudnik import cli, conf, feature, loop, project, sandbox, stops
 
 # Imported at the top, so the gate's load records name rudnik/gate.py.
 try:
@@ -195,7 +195,7 @@ def test_the_gate_judges_the_branch_merged_with_main_as_it_is_now(
     # Every command a sandbox runs is counted; while `clock` is set, its timeout is that many seconds.
     spawned: list[list[str]] = []
     clock: list[float] = []
-    real_spawn = sandbox._spawn  # pyright: ignore[reportPrivateUsage]
+    real_spawn = sandbox.spawn
 
     def spawn(
         line: list[str],
@@ -207,7 +207,7 @@ def test_the_gate_judges_the_branch_merged_with_main_as_it_is_now(
         spawned.append(line)
         return real_spawn(line, cwd, env, min([timeout, *clock]), log)
 
-    monkeypatch.setattr(sandbox, "_spawn", spawn)
+    monkeypatch.setattr(sandbox, "spawn", spawn)
 
     def judge() -> tuple[str, dict[str, object] | None]:
         """One gate; it writes nothing to the status and leaves no scratch folder."""
@@ -297,7 +297,20 @@ def test_the_gate_judges_the_branch_merged_with_main_as_it_is_now(
     assert record["verdict"] == "kit", record
     stopped = settled(line).get("stopped")
     assert conf.is_table(stopped) and stopped.get("code") == "kit", stopped
+    # Spec 368: a retry lifts that stop back to gated, so the unchanged head is gated again with no build round, and a
+    # lift replayed (a retry given on another box, read again) leaves it there; a stop that says something of the
+    # branch, as one by hand, lifts to building as before.
+    stops.lift(f, "")
+    stops.lift(f, "")
+    assert (f.status.get("step"), f.status.get("stopped")) == ("gated", None), f.status
     with f.hold() as status:
+        status["stopped"] = {**stopped, "code": "by-hand"}
+    stops.lift(f, "")
+    assert (f.status.get("step"), f.status.get("stopped")) == ("building", None), (
+        f.status
+    )
+    with f.hold() as status:
+        status["step"] = "gated"
         for key in ("gated", "stopped", "wait"):
             _ = status.pop(key, None)
 
@@ -591,6 +604,31 @@ def test_the_gate_judges_the_branch_merged_with_main_as_it_is_now(
     assert "gate-greens, gate-units" in line, line
     assert not only_seen.exists()
     assert not (asked / "runner.json").exists()
+
+
+def test_a_retry_regates_only_a_stop_whose_table_names_a_regate_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Spec 368: a malformed stopped (not a table, null too) at gated lifts to building, even one reading as a REGATE code;
+    # only an absent stopped (a replayed lift) or a table with a REGATE code stays at gated.
+    monkeypatch.setenv("RUDNIK_STATE", str(tmp_path / "state"))
+    f = feature.Feature("lift-project", SPEC)
+    f.work.mkdir(parents=True, exist_ok=True)
+    (f.work / feature.STATUS).write_text("{}\n", encoding="utf-8")
+    with f.hold() as status:
+        status["step"] = "gated"
+        status["stopped"] = {"code": "kit"}
+    stops.lift(f, "")
+    assert (f.status.get("step"), f.status.get("stopped")) == ("gated", None), f.status
+    for stopped in (None, "kit", ["kit"], 0, False, {"by": "kit"}):
+        with f.hold() as status:
+            status["step"] = "gated"
+            status["stopped"] = stopped
+        stops.lift(f, "")
+        assert (f.status.get("step"), f.status.get("stopped")) == ("building", None), (
+            stopped,
+            f.status,
+        )
 
 
 def test_a_failed_file_is_read_by_line_stripped_and_main_must_name_its_red(

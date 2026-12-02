@@ -1,5 +1,6 @@
 # `just check` is the gate: pytest on every unit outside tests/real, or on those RUDNIK_ONLY (or FLEET_ONLY) names, each under
-# tests/conftest.py's FLEET_UNIT_SECONDS (60); its workers are the gate's PYTEST_XDIST_AUTO_NUM_WORKERS, or half the cores.
+# tests/conftest.py's FLEET_UNIT_SECONDS (60); its workers are the gate's PYTEST_XDIST_AUTO_NUM_WORKERS, or half the cores
+# the cgroup's CPU limit leaves (spec 351).
 # A named tests/real unit is refused (spec 77): check names it, says `just real` runs it, and exits 1.
 # `just real` runs tests/real with a real runtime and the network; `just fmt` formats Python files; `just rehearse` tries the
 # README on fresh containers; `just plugins-md` assembles docs/plugins.md.
@@ -23,8 +24,10 @@ check:            # the gate: fast, always green before a branch may land
         if is_real "$unit"; then real+=("$unit"); else run+=("$unit"); fi
     done
     xdist=(); if python3 -c 'import xdist' 2>/dev/null; then
-        # Half the affinity set (taskset narrows it, OMP_NUM_THREADS does not), so each unit's loop and its children get a core.
-        workers=auto; [[ -n ${PYTEST_XDIST_AUTO_NUM_WORKERS:-} ]] || workers=$(python3 -c 'import os; print(max(1, len(os.sched_getaffinity(0)) // 2))')
+        # Half the cores detect counts (spec 351): the affinity set (taskset narrows it, OMP_NUM_THREADS does not) capped by the
+        # cgroup's cpu.max under RUDNIK_MACHINE_ROOT (default /), so each unit's loop and its children get a core.
+        cores='import sys, pathlib; from rudnik import detect; print(max(1, detect.cores(pathlib.Path(sys.argv[1])) // 2))'
+        workers=auto; [[ -n ${PYTEST_XDIST_AUTO_NUM_WORKERS:-} ]] || workers=$(python3 -c "$cores" "${RUDNIK_MACHINE_ROOT:-/}")
         xdist=(-n "$workers")
     fi
     if [[ ${#real[@]} -eq 0 ]]; then exec python3 -m pytest -x -q "${xdist[@]}" --ignore=tests/real "${run[@]}"; fi

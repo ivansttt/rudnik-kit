@@ -1,5 +1,6 @@
 """Land work done by hand: `rudnik push [project] <file.md>...` numbers specs; with no file, the commit checked out here, gated."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,14 @@ ORIGIN = "remote.origin.url"
 # a repository's own config files, as --show-scope names them
 CLONE_SCOPES = {"local", "worktree"}
 HELD = "refs/rudnik/push"  # a commit pushed by hand, held in the kit's clone (spec 250)
+# What a git step leaves open in a clone, by its `rev-parse --git-path` (spec 362): HEAD is then not the work.
+OPEN = {
+    "rebase-merge": "rebase",
+    "rebase-apply": "rebase",
+    "MERGE_HEAD": "merge",
+    "CHERRY_PICK_HEAD": "cherry-pick",
+    "REVERT_HEAD": "revert",
+}
 
 
 def _planned(path: Path) -> dict[str, object]:
@@ -31,8 +40,8 @@ def _planned(path: Path) -> dict[str, object]:
     return {"id": path.stem, "slug": path.stem, "needs": needs, "text": body}
 
 
-def _out(name: str, *args: str) -> str:
-    done = project.git(name, *args)
+def _out(name: str, *args: str, identity: bool = False) -> str:
+    done = project.git(name, *args, identity=identity)
     if done.returncode != 0:
         raise cli.Refused(f"git {args[0]}: {cli.one_line(done.stderr.strip())}")
     return done.stdout.strip()
@@ -46,12 +55,25 @@ def _landing(name: str, sha: str, mine: set[str], base: str, main: str) -> str:
     if merged.returncode or mine & set(_paths(name, base, main)):
         raise cli.Refused(f"{name}: main moved onto a file {sha[:12]} changes: pull")
     tree, message = merged.stdout.split("\n", 1)[0], f"Merge main into {sha[:12]}"
-    who = ["-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost", "commit-tree"]
-    return _out(name, *who, tree, "-p", main, "-p", sha, "-m", message)
+    return _out(
+        name, "commit-tree", tree, "-p", main, "-p", sha, "-m", message, identity=True
+    )
 
 
 def _paths(name: str, base: str, sha: str) -> list[str]:
     return gate.changed(project.main(name), base, sha).splitlines()
+
+
+def _open(here: Path) -> str:
+    """The git step left open in the clone here, by OPEN's word; "" when none or no clone (spec 362)."""
+    for mark, word in OPEN.items():
+        # one path a run, read as bytes: a git folder whose path holds a newline is read whole
+        done = project.raw(here, "rev-parse", "--git-path", mark)
+        if done.returncode != 0:
+            return ""
+        if (here / os.fsdecode(done.stdout.removesuffix(b"\n"))).exists():
+            return word
+    return ""
 
 
 def _commit(name: str, here: Path) -> int:
@@ -59,6 +81,9 @@ def _commit(name: str, here: Path) -> int:
     folder = conf.state_dir() / name / "push"
     folder.mkdir(parents=True, exist_ok=True)
     try:
+        # mid-rebase HEAD is main's tip: "held already" would hide the work (spec 362)
+        if step := _open(here):
+            raise cli.Refused(f"{here} has a {step} open: finish or abort it")
         with conf.locked(folder):
             return _land(name, here, folder)
     except subprocess.TimeoutExpired as err:  # a stalled git: refused, no trace
@@ -104,22 +129,8 @@ def _here(here: Path) -> list[str]:
     """The held project the clone here pushes to, by its origin url's name, when the box holds more than one; else none."""
     held = project.projects()
     try:
-        found = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(here),
-                "config",
-                "-z",
-                "--show-scope",
-                "--get-all",
-                ORIGIN,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=project.GIT_TIMEOUT_SECONDS,
-        ).stdout.split("\0")
+        said = project.run(here, "config", "-z", "--show-scope", "--get-all", ORIGIN)
+        found = said.stdout.split("\0")
         # -z: each scope and url ends in a NUL, so a newline or tab in a url is the url's own;
         # the clone's own files, with what they include; an origin from global, system or env config is no clone's
         scoped = zip(found[0:-1:2], found[1::2], strict=True)

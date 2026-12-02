@@ -1,4 +1,4 @@
-next 306
+next 371
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -304,3 +304,64 @@ next 306
 303-the-readme-gets-the-analysers-on-ubuntu-and-fedora landed b4186b068933
 304-release-0-2-2 landed 18f7266204a6
 305-spec-301-names-no-private-word landed c0f5773faa76
+306-a-change-to-specs-runs-the-privacy-walk withdrawn (rewritten as 307: its locked walk sat in the file the build had to change, so the lock froze the fix; 307 puts the walk in a file of its own)
+307-the-privacy-walk-reaches-every-spec landed fd2d25867a53
+308-the-build-running-analysers-run-in-the-gates-sandbox withdrawn (rewritten as 309: its builds' code whole; its gates went red on walks past the 60 s bound on loaded boxes, as slow on main)
+309-the-build-running-analysers-run-in-the-gates-sandbox landed f95f4984d799
+310-the-analysers-stop-running-semgreps-registry-rules landed 65c072ba23eb
+311-the-kimi-seat-is-the-kimi-code-plan landed 805d868659b4
+312-a-seat-the-probe-reads-as-spent-is-paused-until-its-window-resets landed a7da5fee50d9
+313-the-board-answers-the-names-config-toml-lists landed 8b91041644d1
+314-rudnik-update-back-puts-the-last-release-back-by-hand landed 079b67deddef
+315-a-cut-names-a-file-an-open-spec-holds-only-when-it-needs-that-spec landed 2ae6dada73ba
+316-every-kit-the-update-plug-in-installs-restarts-a-running-board landed a65db1c4f945
+317-the-daily-tidy-takes-the-mount-links-whose-folders-are-gone landed 2ac12f70189c
+320-a-kit-stop-becomes-a-fault-spec-the-fleet-can-take landed df75985e0c51
+321-a-full-box-still-takes-one-fault-spec landed 301f94ca5c9a
+322-the-board-serves-a-service-worker-and-keeps-a-phones-push-subscription landed 219e970a4573
+323-rudnik-answer-answers-the-planners-question-from-the-command-line landed c9306e202d0f
+328-the-daily-tidy-takes-the-kits-temporary-trees-a-day-untouched landed 237d3a987a0f
+329-what-the-daily-tidy-cannot-remove-is-shown-until-it-goes landed 4a78fd0b55cd
+330-rudnik-health-says-whether-each-box-is-fit-to-build landed cf077b6dd0e2
+331-install-join-turns-lingering-on-before-service-install landed d5d1956cefec
+332-a-boxs-step-log-and-stop-reach-every-box-when-its-owner-says-so landed 3239a9aec3de
+333-the-tools-that-update-themselves-are-upgraded-once-a-day landed b91f33e0b4a8
+334-a-local-reviewers-finding-blocks-only-when-its-verifier-confirms-it landed 40f5f9ac80ae
+335-rudnik-service-keeps-the-local-seats-ollama-running landed 136159d9e08d
+336-tidy-takes-night-and-analysers-temps landed d5bd1e4c9c83
+318-a-claude-seats-usage-is-read-like-the-others landed d97004c97ad6
+319-a-seat-is-tried-only-when-read-with-its-reserve-left landed e9efcf5a07f7
+324-every-analyser-runs-in-a-sandbox-none-over-the-branchs-tree-here landed b9b7e2f7310b
+325-the-analysers-read-actionlint-hadolint-biome-sqlfluff-squawk-and-trivy landed beb868ee3c4c
+337-a-hand-written-specs-bare-file-lines-keep-two-builds-apart landed e027ccf10224
+338-333-review-left withdrawn (3 builds without a landing; the defect needs a clock set back and corrected within one day, and the locked walk already keeps a set-back clock from running twice: not worth a fourth build)
+339-the-reading-analysers-run-their-pinned-downloads-in-the-sandbox landed 9217bcb85ed6
+340-the-default-image-has-ps-so-the-kits-own-check-passes-in-it landed 5f117e8c580a
+341-a-release-is-proved-only-when-its-own-tests-pass-in-the-sandbox landed 4cd2315edc5c
+342-a-switched-kit-whose-loop-faults-within-the-hour-is-put-back landed f1af4c245364
+343-doctor-pauses-a-spent-seat-and-passes-its-line landed 34a3dc94aa79
+345-a-release-whose-doctor-misses-only-seats-is-not-yet-not-rejected landed bd8591b7c0c7
+344-a-claude-seat-is-read-from-its-rate-limit-headers-first landed 9886fa30afd1
+347-a-codex-seat-is-held-until-it-is-read landed ae5220cba37d
+348-a-429-holds-its-seat-until-its-retry-after landed f0b2fd4c55cf
+349-update-again-takes-a-tag-out-of-rejected landed 1646b9d1caf7
+350-a-known-kit-fault-is-one-fault-spec-named-after-it landed 6d946854d78d
+351-check-sizes-its-workers-by-the-cgroup-cpu-limit landed f25f3c137f28
+352-the-follow-walk-stands-in-for-its-own-sleep-alone landed f3d50f385391
+353-the-analysers-note-import-cycles-dead-code-and-complexity landed 3892170db9c2
+354-the-analysers-block-a-live-secret-and-note-copied-code landed 3c85b983349a
+357-the-gate-and-the-lock-clone-a-commit-one-way landed 7dee42c49d33
+358-the-limits-are-read-in-one-place landed 6aec572994f7
+346-each-alert-also-reaches-the-phone-by-web-push withdrawn
+362-a-push-refuses-an-open-rebase-and-a-landing-removes-a-read-only-cache landed d29c6d358f57
+363-a-folder-the-sweep-cannot-remove-never-stops-a-tick landed 76454684a696
+355-one-git-runner landed 99cfbac53668
+364-alerts-reach-the-phone-by-web-push landed 7074f3c5aed8
+360-the-loop-reads-stops-take-and-children-at-their-own-homes landed 9f341d1e8847
+361-the-sandbox-reads-mounts-and-sweep-at-their-own-homes landed 10d52cf828e0
+365-the-kits-gate-and-dev-group-install-cryptography landed 89430cca2bdf
+366-release-0-3-0 landed ab4a37a89931
+367-the-loop-proves-a-release-in-a-child-and-never-waits-for-it landed b2323d5542dc
+368-a-retry-after-a-gate-kit-stop-gates-the-same-head-again landed 8d3fceada538
+369-cursor-cli-is-two-seats-of-two-families ready
+370-the-tree-names-no-private-word-so-0-3-0-can-be-released landed 67882f904c7a

@@ -2,7 +2,14 @@
 
 The loop's tick also switches the box to a proved release when it is idle, and puts the running release back when the
 new one fails (spec 115). With other boxes on the board, one box goes first (spec 273): the rest switch once its
-cards have shown the release an hour clean.
+cards have shown the release an hour clean. `rudnik update --back` puts back by hand the release this box last switched
+from, for a switched kit that started and then misbehaved (spec 314). Each of these installs restarts a running
+rudnik-board.service, so the board runs the kit installed rather than the one it started on (spec 316). A release is
+proved only when its own tests pass in the sandbox, as the gate runs a project's (spec 341). A switched kit whose loop
+faults soon after the switch is put back by the loop itself (spec 342).
+`rudnik update --again <tag>` takes a rejected tag out of rejected, so the next pass proves it again (spec 349).
+The loop never proves a release itself: its pass starts `rudnik update` as a child in its own session and goes on
+(spec 367).
 """
 
 import fcntl
@@ -14,12 +21,15 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
+from contextlib import suppress
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from rudnik import cli, conf, feature, project
+from rudnik import children, cli, conf, feature, project, sandbox
+from rudnik.verbs.service import UNITS
 from rudnik.verbs.version import declared_version
 
 DOCTOR_SECONDS = 300
@@ -27,8 +37,23 @@ GIT_SECONDS = 120
 INSTALL_SECONDS = 600
 SWITCH_SECONDS = 300
 PASS_SECONDS = 3600
+PASS_LOG = "pass.log"  # <state>/update/pass.log: the output of the proofs the loop started as children (spec 367)
 # How long another box runs a release clean, as this box saw it on the board, before this box takes it (spec 273).
 TRIAL_SECONDS = 3600
+BOARD_SECONDS = 60
+# The bound on a release's own tests (spec 341).
+TESTS_SECONDS = 3600
+CHECKS = 2  # a red check runs once more before the release is rejected, as the older kit's prove re-ran reds
+# <tag>/proved's text once the release's own tests passed; an empty marker is a doctor-only proof from before spec 341,
+# and that tag is proved again.
+PROOF = "tests\n"
+# A doctor's misses that say nothing of the release (spec 345): a seat spent or unread, or no second family left, changes by
+# the hour, so a release whose doctor misses only these is proved again at the next pass, never rejected.
+SEAT_MISSES = ("seats", "families")
+# A switched kit's loop that systemd restarts FAULTS times within WATCH_SECONDS of the switch is put back (spec 342).
+WATCH_SECONDS = 3600
+FAULTS = 2
+WATCH = "watch.json"  # <state>/update/watch.json: the release switched to, when, and the loop's restarts then (spec 342)
 ONE = "one"  # <state>/update/one: `rudnik update --one` made this box the next release's trial box
 BACK = "back.sh"  # <state>/update/back.sh: the put-back rudnik-back.service runs when a switched kit cannot start (spec 275)
 CARRIED_ENV = (
@@ -51,8 +76,14 @@ class NotYet(Exception):
 
 
 def main(args: list[str]) -> int:
-    if args not in ([], ["--one"]):
-        raise cli.Refused(f"usage: rudnik update [--one], got {' '.join(args)!r}")
+    if args[:1] == ["--again"] and len(args) == 2:
+        return _again(args[1])
+    if args not in ([], ["--one"], ["--back"]):
+        raise cli.Refused(
+            f"usage: rudnik update [--one | --back | --again <tag>], got {' '.join(args)!r}"
+        )
+    if args == ["--back"]:
+        return _guarded(in_loop=False, back=True)
     if args:
         _folder().mkdir(parents=True, exist_ok=True)
         (_folder() / ONE).touch()
@@ -66,13 +97,15 @@ def tick(_project: str) -> None:
     """The loop's pass, one an hour at most however many projects tick it; only the loop process (`rudnik run`) switches."""
     # This loop ticks, so the kit it runs did start: no put-back is owed for it (spec 275).
     (_folder() / BACK).unlink(missing_ok=True)
+    if sys.argv[1:2] == ["run"]:
+        _watch()
     stamp = _folder() / "stamp"
     if stamp.exists() and 0 <= time.time() - stamp.stat().st_mtime < PASS_SECONDS:
         return
     _ = _guarded(in_loop=True, switch=sys.argv[1:2] == ["run"])
 
 
-def _guarded(in_loop: bool, switch: bool = False) -> int:
+def _guarded(in_loop: bool, switch: bool = False, back: bool = False) -> int:
     """One pass under the update lock, stamped; with the lock held, by hand it is refused and in the loop it does nothing."""
     try:
         checkout = _checkout()
@@ -86,10 +119,48 @@ def _guarded(in_loop: bool, switch: bool = False) -> int:
                     return 0
                 raise CannotRun("another pass is running") from err
             (folder / "stamp").touch()
-            _pass(checkout, folder, switch)
+            owed = None
+            if back:
+                _put_back(checkout, folder)
+            else:
+                owed = _pass(checkout, folder, switch, in_loop)
+        # Started once the lock is let go, so the child takes it (spec 367).
+        if owed is not None:
+            _ = children.start(["rudnik", "update"], folder, folder / PASS_LOG)
+            print(f"update: {owed} is proved by a child, its output in {PASS_LOG}")
     except CannotRun as why:
         print(f"update: {why}")
         return cli.EXIT_REFUSED
+    return 0
+
+
+def _again(tag: str) -> int:
+    """Spec 349: tag's proved marker deleted first, then its lines taken out of <state>/update/rejected (the others kept
+    as they were): a stop between the two leaves it rejected, never eligible on its old proof. Under the lock, unstamped."""
+    if not RELEASE.fullmatch(tag):
+        raise cli.Refused(f"--again takes a release tag such as v0.2.13, got {tag!r}")
+    path = _folder() / "rejected"
+    if not path.is_file():
+        print(f"update: {tag} is not rejected")
+        return 0
+    with open(_folder() / "lock", "a", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("update: another pass is running")
+            return cli.EXIT_REFUSED
+        # Lines end at "\n" alone: str.splitlines also breaks at \v, \f, \r, \x1c-\x1e, \x85 and \u2028/9.
+        text = path.read_bytes().decode("utf-8")
+        lines = [line + "\n" for line in text.split("\n")]
+        lines[-1] = lines[-1][:-1]
+        lines = [line for line in lines if line]
+        kept = [line for line in lines if line.strip() != tag]
+        if len(kept) == len(lines):
+            print(f"update: {tag} is not rejected")
+            return 0
+        (_folder() / tag / "proved").unlink(missing_ok=True)
+        conf.write_atomic(path, "".join(kept), path.stat().st_mode & 0o777)
+    print(f"update: {tag} taken out of rejected; the next pass proves it again")
     return 0
 
 
@@ -118,33 +189,86 @@ def _source(dist: metadata.Distribution) -> Path | None:
     return Path(unquote(url.path)).resolve() if url.scheme == "file" else None
 
 
-def _pass(checkout: Path, folder: Path, switch: bool) -> None:
+def _pass(checkout: Path, folder: Path, switch: bool, in_loop: bool) -> str | None:
+    """The pass; in the loop, the tag a child is to prove, which the loop's own process never does (spec 367)."""
     running = declared_version()
     tags = _tags(checkout)
     tag = _newest(tags, folder, running)
     if tag is None:
         result, line = "none", f"v{running} is the newest"
-    elif not (folder / tag / "proved").exists():
+    elif not _proved(folder / tag):
+        if in_loop:
+            return tag
         result, line = _prove(checkout, folder / tag, tag)
+        # The loop's next tick switches it, not an hour on (spec 367).
+        if result == "proved":
+            then = time.time() - PASS_SECONDS
+            os.utime(folder / "stamp", (then, then))
     elif switch and f"v{running}" not in tags:
         result, line = "waiting", f"{tag} proved; no v{running} on origin to put back"
     elif switch and not _busy():
         waits = _trial(folder, tag)
         if waits is None:
             _switch(checkout, folder, running, tag)
-            return
+            return None
         result, line = "waiting", f"{tag} proved; {waits}"
     else:
         result, line = "waiting", f"{tag} proved; the loop switches it"
     _say(folder, running, tag, result, line)
+    return None
+
+
+def _put_back(checkout: Path, folder: Path) -> None:
+    """Spec 314: when the last switch or put-back in log.jsonl is the switch to the running release, the release it came from
+    installed again from the tree the switch left (standing at its tag with no local changes) with the carried plug-ins, and
+    the running release rejected; logged `put-back` from and to as back.sh logs it, so a second --back finds none."""
+    running = f"v{declared_version()}"
+    path = folder / "log.jsonl"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    moves = [e for e in _entries(text) if e.get("result") in ("switched", "put-back")]
+    last = moves[-1] if moves else {}
+    old = f"v{last.get('from')}"
+    tree = folder / old / "tree"
+    switched = (last.get("result"), last.get("to")) == ("switched", running)
+    if not switched or not tree.is_dir():
+        raise CannotRun(
+            f"nothing to put back: no tree of a release this box switched to {running} from"
+        )
+    try:
+        _worktree(tree, folder / old, old, f"the tree of {old}")
+    except NotYet as why:
+        raise CannotRun(f"put back refused: {why}") from why
+    failed = _install(tree, _carried(checkout))
+    if failed is not None:
+        raise CannotRun(f"put back failed: {failed}")
+    _reject(folder, running)
+    _board()
+    line = f"{old} put back and {running} rejected; restart the loop to run it: systemctl --user restart rudnik.service"
+    _say(folder, str(last["from"]), running, "put-back", line)
+
+
+def _entries(text: str) -> list[dict[str, object]]:
+    """log.jsonl's entries; a line that is not a JSON object (an append cut short) is skipped."""
+    found: list[dict[str, object]] = []
+    for line in text.splitlines():
+        try:
+            entry: object = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            found.append({str(key): value for key, value in entry.items()})
+    return found
 
 
 def _say(folder: Path, running: str, tag: str | None, result: str, line: str) -> None:
-    """The pass's line printed and its result appended to log.jsonl."""
+    """The pass's line printed and its result appended to log.jsonl, on a line of its own after an append cut short."""
     print(f"update: {line}")
     entry = {"at": datetime.now(UTC).isoformat(), "from": running, "to": tag}
-    with open(folder / "log.jsonl", "a", encoding="utf-8") as log:
-        _ = log.write(json.dumps({**entry, "result": result}) + "\n")
+    with open(folder / "log.jsonl", "ab+") as log:
+        _ = log.seek(max(log.seek(0, os.SEEK_END) - 1, 0))
+        fresh = log.read(1) in (b"", b"\n")
+        text = ("" if fresh else "\n") + json.dumps({**entry, "result": result}) + "\n"
+        _ = log.write(text.encode("utf-8"))
 
 
 def _tags(checkout: Path) -> set[str]:
@@ -178,7 +302,8 @@ def _newest(tags: set[str], folder: Path, running: str) -> str | None:
 
 
 def _prove(checkout: Path, home: Path, tag: str) -> tuple[str, str]:
-    """Check tag out beside the running kit, install it with the carried plug-ins into a venv and run its doctor."""
+    """Check tag out beside the running kit, install it with the carried plug-ins into a venv, run its doctor and then its
+    own tests (spec 341)."""
     tree, venv = home / "tree", home / "venv"
     install = ["uv", "pip", "install", "--python", str(venv), str(tree)]
     try:
@@ -186,15 +311,81 @@ def _prove(checkout: Path, home: Path, tag: str) -> tuple[str, str]:
         _worktree(checkout, home, tag)
         _ = _run(["uv", "venv", str(venv)], INSTALL_SECONDS, step=True)
         _ = _run(install, INSTALL_SECONDS, step=True)
-        done = _run([str(venv / "bin" / "rudnik"), "doctor"], DOCTOR_SECONDS)
+        done = _seats_out(
+            _run([str(venv / "bin" / "rudnik"), "doctor"], DOCTOR_SECONDS)
+        )
+        red = _last(done) if done.returncode != 0 else _tests(home)
     except NotYet as why:
         return "not-yet", f"{tag} not yet: {why}"
-    if done.returncode != 0:
+    if red is not None:
         _reject(home.parent, tag)
-        return "rejected", f"{tag} rejected: {_last(done)}"
-    (home / "proved").touch()
+        return "rejected", f"{tag} rejected: {red}"
+    _ = (home / "proved").write_text(PROOF, encoding="utf-8")
     notes = "".join(f"\n  {note}" for note in _notes(tree, tag))
     return "proved", f"{tag} proved; the loop switches it{notes}"
+
+
+def _proved(home: Path) -> bool:
+    """Spec 341: home/proved says its release's own tests passed; a doctor-only marker from before does not."""
+    path = home / "proved"
+    return (
+        path.is_file() and path.read_text(encoding="utf-8", errors="replace") == PROOF
+    )
+
+
+def _tests(home: Path) -> str | None:
+    """Spec 341: the release's own tests, as the gate runs a project's: the tree cloned whole to home/check, the `setup`
+    its .rudnik.toml names (if any) run there in a setup sandbox (network on) into home/deps, then its `check` in a gate
+    sandbox (network off), output in home/tests.log, a red check run once more as a busy box's timing can fail it; None
+    when a run exits 0, else why the release is red. A tree whose .rudnik.toml does not parse or names no check is red; a
+    failed setup, a check past TESTS_SECONDS or silent, and a sandbox that cannot run are no verdict."""
+    tree, check, log = home / "tree", home / "check", home / "tests.log"
+    path = tree / project.SETTINGS
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        table = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return f"its {project.SETTINGS} names no check"
+    line, setup = table.get("check"), table.get("setup") or ""
+    if not isinstance(line, str) or not line or not isinstance(setup, str):
+        return f"its {project.SETTINGS} names no check"
+    _ = _git(tree, "clone", "-q", "--no-local", str(tree), str(check))
+    deps = home / "deps" if setup else None
+    try:
+        if deps is not None:
+            deps.mkdir()
+            ran = sandbox.run(
+                ["sh", "-c", setup],
+                check,
+                "setup",
+                timeout=INSTALL_SECONDS,
+                log=log,
+                deps=deps,
+            )
+            if ran != 0:
+                raise NotYet(f"its setup failed: {_logged(log)}")
+        code = 1
+        for _ in range(CHECKS):
+            code = sandbox.run(
+                ["sh", "-c", line],
+                check,
+                "gate",
+                timeout=TESTS_SECONDS,
+                log=log,
+                deps=deps,
+            )
+            if code == 0 or code in (sandbox.TIMED_OUT, sandbox.HUNG):
+                break
+    except (cli.Refused, sandbox.Cannot) as why:
+        raise NotYet(f"its tests cannot run: {cli.one_line(str(why))}") from why
+    if code in (sandbox.TIMED_OUT, sandbox.HUNG):
+        raise NotYet(f"its tests ran past {TESTS_SECONDS} s or went silent")
+    return None if code == 0 else f"its tests failed: {_logged(log)}"
+
+
+def _logged(log: Path) -> str:
+    lines = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+    return lines[-1].strip() if lines else "(no output)"
 
 
 def _notes(tree: Path, tag: str) -> list[str]:
@@ -219,18 +410,21 @@ def _notes(tree: Path, tag: str) -> list[str]:
     return notes
 
 
-def _worktree(checkout: Path, home: Path, tag: str) -> None:
+def _worktree(
+    checkout: Path, home: Path, tag: str, what: str = "the running kit's checkout"
+) -> None:
     """Origin's tag checked out afresh as a worktree at home/tree; the tree the running kit was installed from (a release the
-    loop switched to) is only read, never changed or deleted, and must stand at the tag with no local changes."""
+    loop switched to), or the tree --back puts back, named what, is only read, never changed or deleted, and must stand at
+    the tag with no local changes."""
     if checkout.is_relative_to(home):
         _ = _git(checkout, "fetch", "--no-tags", "origin", f"refs/tags/{tag}")
         at = _git(checkout, "rev-parse", "HEAD^{commit}", "FETCH_HEAD^{commit}")
         if checkout != home / "tree" or len(set(at.stdout.split())) != 1:
-            raise NotYet(f"the running kit's checkout {checkout} is not {tag}")
+            raise NotYet(f"{what} {checkout} is not {tag}")
         # The flags override any status.showUntrackedFiles or status.ignoreSubmodules in the user's git config.
         status = ["--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]
         if _git(checkout, "status", *status).stdout.strip():
-            raise NotYet(f"the running kit's checkout {checkout} has local changes")
+            raise NotYet(f"{what} {checkout} has local changes")
         return
     shutil.rmtree(home, ignore_errors=True)
     _ = _git(checkout, "worktree", "prune")
@@ -349,7 +543,7 @@ def _switch(checkout: Path, folder: Path, running: str, tag: str) -> None:
     failed = _install(folder / old / "tree", carried)
     _say(folder, running, tag, *outcome)
     if failed is None:
-        return None
+        return _board()
     print(f"update: put back failed: {failed}; the loop stops")
     _flush()
     os._exit(1)
@@ -365,7 +559,7 @@ def _restart(
         return "not-yet", f"{tag} not yet: install failed: {failed}"
     rudnik = _installed()
     try:
-        done = _run([str(rudnik), "doctor"], DOCTOR_SECONDS)
+        done = _seats_out(_run([str(rudnik), "doctor"], DOCTOR_SECONDS))
     except NotYet as why:
         return "not-yet", f"{tag} not yet: {why}"
     if done.returncode != 0:
@@ -375,18 +569,25 @@ def _restart(
     # The trial is spent: the next release waits for the board again (spec 273).
     (folder / ONE).unlink(missing_ok=True)
     _back(folder, running, tag, carried)
+    restarts = _restarts()
+    if restarts is not None:
+        watch = {"to": tag, "at": time.time(), "restarts": restarts}
+        conf.write_atomic(folder / WATCH, json.dumps(watch))
+    _board()
     _flush()
     try:
         os.execv(rudnik, [str(rudnik), *sys.argv[1:]])
     except OSError as err:
         (folder / BACK).unlink(missing_ok=True)
+        (folder / WATCH).unlink(missing_ok=True)
         return "not-yet", f"{tag} not yet: restart failed: {err.strerror}"
 
 
 def _back(folder: Path, running: str, tag: str, carried: list[Path]) -> None:
     """Spec 275: <state>/update/back.sh, the put-back rudnik-back.service runs when the kit switched to cannot start. It
-    installs the running release from its tree with this process's PATH and uv folders, rejects tag, logs `put-back` and
-    deletes itself; the switched kit's first loop tick deletes it unrun."""
+    installs the running release from its tree with this process's PATH and uv folders, restarts a running board within
+    BOARD_SECONDS (spec 316), rejects tag, logs `put-back` and deletes itself; the switched kit's first loop tick deletes
+    it unrun."""
     old, script = f"v{running}", folder / BACK
     env = "".join(
         f"export {name}={shlex.quote(os.environ[name])}\n"
@@ -397,11 +598,80 @@ def _back(folder: Path, running: str, tag: str, carried: list[Path]) -> None:
     text = (
         f"#!/bin/sh\n# rudnik-back.service (spec 275): {tag} could not start; {old} back.\nset -e\n{env}"
         f"{shlex.join(_install_argv(folder / old / 'tree', carried))}\n"
+        f"{shlex.join(['timeout', str(BOARD_SECONDS), *_board_argv()])} || true\n"
         f"echo {tag} >> {shlex.quote(str(folder / 'rejected'))}\n"
         f'printf {shlex.quote(entry + chr(10))} "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" >> {shlex.quote(str(folder / "log.jsonl"))}\n'
         f"rm -f -- {shlex.quote(str(script))}\n"
     )
     conf.write_atomic(script, text)
+
+
+def _watch() -> None:
+    """Spec 342: the loop's fault check. A switched kit whose loop unit systemd has restarted FAULTS times or more since the
+    switch (rudnik.service's NRestarts past the count watch.json took then), within WATCH_SECONDS of it, is put back as
+    `rudnik update --back` puts it back, and the loop process then runs the release put back; when its os.execv fails, the
+    loop ends (os._exit(1)) and systemd starts the installed kit, the one put back. A watch.json past that time, of another
+    release or unreadable is deleted."""
+    path = _folder() / WATCH
+    if not path.is_file():
+        return None
+    try:
+        watch = json.loads(path.read_text(encoding="utf-8"))
+        to, at, restarts = str(watch["to"]), float(watch["at"]), int(watch["restarts"])
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return path.unlink(missing_ok=True)
+    if not 0 <= time.time() - at < WATCH_SECONDS or to != f"v{declared_version()}":
+        return path.unlink(missing_ok=True)
+    now = _restarts()
+    if now is None or now - restarts < FAULTS:
+        return None
+    path.unlink(missing_ok=True)
+    print(
+        f"update: {to} faulted: rudnik.service restarted {now - restarts} times since the switch"
+    )
+    if _guarded(in_loop=False, back=True) == 0:
+        rudnik = _installed()
+        _flush()
+        try:
+            os.execv(rudnik, [str(rudnik), *sys.argv[1:]])
+        except OSError as err:
+            # The kit put back is installed; the loop ends non-zero and systemd (Restart=on-failure) starts it.
+            print(
+                f"update: {to} put back; restart failed: {err.strerror}; the loop stops for systemd to start the kit put back"
+            )
+            _flush()
+            os._exit(1)
+    return None
+
+
+def _restarts() -> int | None:
+    """Spec 342: how many times systemd has restarted the loop's unit (its NRestarts); None when systemctl cannot tell."""
+    argv = [
+        "systemctl",
+        "--user",
+        "show",
+        "-p",
+        "NRestarts",
+        "--value",
+        UNITS["run"][0],
+    ]
+    try:
+        done = _run(argv, BOARD_SECONDS)
+    except NotYet:
+        return None
+    text = done.stdout.strip()
+    return int(text) if done.returncode == 0 and text.isdecimal() else None
+
+
+def _board_argv() -> list[str]:
+    return ["systemctl", "--user", "try-restart", UNITS["board"][0]]
+
+
+def _board() -> None:
+    """Spec 316: a running rudnik-board.service restarted, so the board runs the kit just installed; a box with no such unit
+    running, or no systemctl, is left as it is."""
+    with suppress(NotYet):
+        _ = _run(_board_argv(), BOARD_SECONDS)
 
 
 def _install_argv(tree: Path, carried: list[Path]) -> list[str]:
@@ -471,6 +741,17 @@ def _run(
         raise NotYet(f"{name} cannot start: {err.strerror}") from err
     if step and done.returncode != 0:
         raise NotYet(f"{name} {argv[1]} failed: {_last(done)}")
+    return done
+
+
+def _seats_out(
+    done: subprocess.CompletedProcess[str],
+) -> subprocess.CompletedProcess[str]:
+    """done, unless it is a red doctor whose every miss is a seat's (SEAT_MISSES, `seat-<name>`): that is no verdict."""
+    misses = re.findall(r"^MISS (\S+):", done.stdout, re.MULTILINE)
+    seats = [m for m in misses if m in SEAT_MISSES or m.startswith("seat-")]
+    if done.returncode != 0 and misses and seats == misses:
+        raise NotYet(f"its doctor misses only seats: {_last(done)}")
     return done
 
 

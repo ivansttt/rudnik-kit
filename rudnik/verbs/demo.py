@@ -1,11 +1,10 @@
 """Make a project with one feature to land, beside a bare remote of its own, and add it: `rudnik demo [folder]`."""
 
 import os
-import subprocess
 import tempfile
 from pathlib import Path
 
-from rudnik import cli, gate, project, role, route
+from rudnik import cli, project, role, route
 from rudnik.verbs import add
 
 DEFAULT_FOLDER = "rudnik-demo"
@@ -94,15 +93,8 @@ FILES = {
 
 def _git(env: dict[str, str], bare: Path, *args: str, stdin: str = "") -> str:
     """Git on bare alone, named by --git-dir; its output."""
-    done = subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", "--git-dir", str(bare), *args],
-        input=stdin,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
-    )
+    git = ["-c", "commit.gpgsign=false", "--git-dir", str(bare), *args]
+    done = project.run(None, *git, env=env, stdin=stdin)
     if done.returncode != 0:
         raise cli.Refused(f"git {' '.join(args)} in {bare}: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -122,7 +114,7 @@ def _make(bare: Path) -> None:
 
     Built from blobs and a scratch index, with no work tree: no ignore rule, attribute filter or hook
     of the user's git config can drop or change a file, or refuse the commit."""
-    env = {**os.environ, **gate.MERGE_IDENTITY}
+    env = {**os.environ, **project.IDENTITY}
     _ = _git(env, bare, "init", "-q", "--bare")
     _ = _git(env, bare, "symbolic-ref", "HEAD", f"refs/heads/{BRANCH}")
     blobs = [

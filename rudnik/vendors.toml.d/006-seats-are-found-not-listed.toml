@@ -50,14 +50,17 @@ holds = ["tokens.access_token", "tokens.refresh_token"]
 make = "codex login"
 refused_as = "an API-key login, or a sign-in with no refresh token,"
 
+# The Kimi Code plan, flat-priced like a subscription (spec 311): a key whose usages probe.py reads.
 [kimi]
 family = "moonshot"
 writes = true
 metered = false
 command = ["claude", "-p", "--dangerously-skip-permissions", "--model", "{model}"]
-env = { ANTHROPIC_BASE_URL = "https://api.moonshot.ai/anthropic", ANTHROPIC_AUTH_TOKEN = "{key}" }
-hosts = ["api.moonshot.ai"]
-models = { build = "kimi-k2-0905-preview", review = "kimi-k2-0905-preview", plan = "kimi-k2-0905-preview" }
+env = { ANTHROPIC_BASE_URL = "https://api.kimi.com/coding/", ANTHROPIC_AUTH_TOKEN = "{key}" }
+hosts = ["api.kimi.com"]
+# The plan publishes one model name and moves it to each new Kimi model, so the seat is unpinned.
+pinned = false
+models = { build = "kimi-for-coding", review = "kimi-for-coding", plan = "kimi-for-coding" }
 session = { start = ["--session-id", "{id}"], resume = ["--resume", "{id}"] }
 throttle = '(?i)rate.?limit|\b429\b|overloaded|engine is currently overloaded'
 quota = '(?i)insufficient balance|exceeded_current_quota|quota'
@@ -67,7 +70,7 @@ refused = '(?i)content_filter|high risk|refused to'
 [kimi.login]
 kind = "key"
 name = "KIMI_API_KEY"
-make = "an API key from platform.moonshot.ai"
+make = "a Kimi Code API key from kimi.com/code"
 
 [deepseek]
 family = "deepseek"

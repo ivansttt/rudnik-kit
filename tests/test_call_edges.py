@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from test_call import LONG, SEAT, _gone, _kit
 
-from rudnik import call, conf, creds, sandbox, seats, vendors
+from rudnik import call, conf, creds, mounts, seats, vendors
 
 BIG_PROMPT_BYTES = 1024 * 1024
 # A child that ignores TERM and holds none of the call's pipes: only the group's KILL ends it.
@@ -82,7 +82,7 @@ def test_no_process_of_a_call_outlives_it_however_it_ended(
     conf.write_found(
         {
             "image": IMAGE,
-            "image_from": sandbox.DEFAULT_BASE,
+            "image_from": mounts.DEFAULT_BASE,
             "machine": {"runtime": "podman", "cores": 8, "ram_gb": 32},
             "limits": {
                 "slots": 1,

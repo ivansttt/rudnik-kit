@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0 — 2 Dec 2026
+
+- Seats are read before they are tried: a Claude seat from its rate-limit headers first, a Codex seat is held until it is
+  read, Kimi is the Kimi Code plan, a seat read as spent is paused until its window resets, one is tried only with its
+  reserve left, and a 429 holds its seat until its Retry-After; `rudnik doctor` pauses a spent seat and passes its line.
+- Every analyser runs in a sandbox, none over the branch's tree on the host, its pinned downloads too; new are actionlint,
+  hadolint, biome, sqlfluff, squawk and trivy, notes on import cycles, dead code and complexity, a block on a live secret and
+  a note on copied code; semgrep's registry rules are gone.
+- Releases: a release is proved only when its own tests pass in the sandbox, a switched kit whose loop faults within the
+  hour is put back, `rudnik update --back` puts the last release back by hand, `rudnik update --again <tag>` takes a tag out
+  of rejected, a release whose doctor misses only seats waits rather than being rejected, and each kit it installs restarts
+  a running board.
+- The board answers the names `[board] names` lists, serves a service worker and keeps a phone's push subscription;
+  `rudnik answer` answers the planner's question and `rudnik health` says whether each box is fit to build.
+- Each alert also reaches the phone by standard Web Push: the board page's **phone alerts** button subscribes, the kit
+  makes its VAPID key on first need, and ntfy still goes alongside; the board plug-in installs `cryptography` for it.
+- A kit stop becomes a fault spec the fleet can take, one for each known fault, and a full box still takes one.
+- Upkeep: the daily tidy takes dead mount links, the kit's day-old temporary trees and the night's and analysers' temps, and
+  shows what it cannot remove; the tools that update themselves are upgraded once a day; `rudnik service` keeps the local
+  seat's ollama running; `./install.sh --join` turns lingering on before it installs the service.
+- Fixes: a cut waits on an open spec's file only when it needs that spec; a hand-written spec's bare file lines keep two
+  builds apart; a local reviewer's finding blocks only when its verifier confirms it; `just check` sizes its workers by the
+  cgroup's CPU limit; a push refuses an open rebase, and a landing removes a read-only cache; the default image has ps.
+
 ## 0.2.2 — 27 Nov 2026
 
 - `rudnik push` in a clone finds its project by the clone's origin, on a box that holds more than one project.

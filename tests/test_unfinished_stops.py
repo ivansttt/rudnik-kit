@@ -35,7 +35,7 @@ from test_stops import (  # pyright: ignore[reportImplicitRelativeImport]
     _Walk,  # pyright: ignore[reportPrivateUsage]
 )
 
-from rudnik import cli, conf, feature, loop, order
+from rudnik import cli, conf, feature, order, stops
 
 REFUSED = "001-a-stop-the-remote-refused"
 UNRECORDED = "002-a-stop-the-ledger-would-not-take"
@@ -113,7 +113,7 @@ def test_an_unfinished_stop_is_finished_and_a_landed_one_keeps_its_folder(
         box.set_line({RETAKEN: [BOX, "building", ANOTHER_CLAIM]})
         before = box.main()
         with contextlib.suppress(cli.Refused, order.Lost, OSError):
-            loop.stop(box.feature(RETAKEN), "blocked", "taken again under another")
+            stops.stop(box.feature(RETAKEN), "blocked", "taken again under another")
         assert box.main() == before
         assert box.line(RETAKEN) == [BOX, "building", ANOTHER_CLAIM]
         assert box.records(RETAKEN, "stop") == []
@@ -121,7 +121,7 @@ def test_an_unfinished_stop_is_finished_and_a_landed_one_keeps_its_folder(
         # A stop made while the remote refuses pushes: it stands in the status, and the line still says building.
         (box.control / "refuse-push").touch()
         with contextlib.suppress(cli.Refused, OSError):
-            loop.stop(box.feature(REFUSED), "blocked", WHY_REFUSED)
+            stops.stop(box.feature(REFUSED), "blocked", WHY_REFUSED)
         (box.control / "refuse-push").unlink()
         held = box.stopped(REFUSED)
         assert held.get("code") == "blocked", held
@@ -132,7 +132,7 @@ def test_an_unfinished_stop_is_finished_and_a_landed_one_keeps_its_folder(
         # A stop made while a folder stands where the ledger was: the line says stopped, and no record could be written.
         _ledger_away(box)
         with contextlib.suppress(cli.Refused, OSError):
-            loop.stop(box.feature(UNRECORDED), "blocked", WHY_UNRECORDED)
+            stops.stop(box.feature(UNRECORDED), "blocked", WHY_UNRECORDED)
         stopped_words = {
             REFUSED: [BOX, "stopped", claims[REFUSED], *WHY_REFUSED.split()],
             UNRECORDED: [BOX, "stopped", claims[UNRECORDED], *WHY_UNRECORDED.split()],

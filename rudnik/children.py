@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 from rudnik import cli, conf, creds, feature, project, sandbox
 from rudnik.feature import Feature
@@ -15,6 +16,8 @@ PS_SECONDS = 30
 ZOMBIE = "Z"
 LSTART_WORDS = 5  # Thu Nov 13 10:00:00 2026
 ROW_WORDS = 4  # pid ppid pgid stat
+# Read against the cwd when relative (conf._home_path): a child started in another folder is given them absolute.
+HOME_VARIABLES = ("RUDNIK_STATE", "RUDNIK_CONFIG")
 
 # Every child this process started and has not reaped.
 _started: list[subprocess.Popen[bytes]] = []
@@ -26,7 +29,7 @@ class Cannot(Exception):
     """`ps` gave no listing, or a child's tree was still there after its kill."""
 
 
-def _adopt(f: Feature, child: object, pid: int, listing: Listing) -> None:
+def adopt(f: Feature, child: object, pid: int, listing: Listing) -> None:
     """Add pid's start time to f's child record, when it has none yet, while f stands unstopped and its child record
     is still the one for pid: a late adoption never brings a child back after a stop."""
     if not conf.is_table(child) or "lstart" in child or pid not in listing:
@@ -72,7 +75,7 @@ def _ps(columns: str) -> str:
     return done.stdout
 
 
-def _live(f: Feature, child: object, listing: Listing) -> int | None:
+def live(f: Feature, child: object, listing: Listing) -> int | None:
     """The pid of f's child while it lives: the recorded pid, listed as no zombie with the recorded start time;
     for a child started with no pid recorded yet, the live process running `step <project> <spec>`; for one with a pid
     and no start time yet, that pid while it runs `step <project> <spec>`: only one runs per spec on a box."""
@@ -96,23 +99,56 @@ def _live(f: Feature, child: object, listing: Listing) -> int | None:
     return pid if named and not state.startswith(ZOMBIE) else None
 
 
-def _gating(listing: Listing) -> bool:
+def gating(listing: Listing) -> bool:
     """Whether any feature of any project on this box has a gated child running."""
     for name in project.projects():
         for f in feature.features(name):
             with contextlib.suppress(FileNotFoundError):
                 status = f.status
-                if status.get("step") == "gated" and _live(
+                if status.get("step") == "gated" and live(
                     f, status.get("child"), listing
                 ):
                     return True
     return False
 
 
+def spawn(f: Feature, log: Path) -> int:
+    """Start `rudnik step <project> <spec>` for f; its pid."""
+    return start(["rudnik", "step", f.project, f.spec], f.folder, log).pid
+
+
+def start(argv: list[str], cwd: Path, log: Path) -> subprocess.Popen[bytes]:
+    """Start argv in cwd in its own session, stdin closed, its output appended to log, RUDNIK_STATE and RUDNIK_CONFIG
+    made absolute against this process's cwd so they name the folders they name here; never waited for: the loop's
+    next tick reaps it (spec 367)."""
+    env = os.environ | {
+        name: str(Path(os.environ[name]).absolute())
+        for name in HOME_VARIABLES
+        if os.environ.get(name)
+    }
+    with log.open("ab") as out:
+        child = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    _started.append(child)
+    return child
+
+
+def reap() -> None:
+    """Reap every child this process started that has exited."""
+    _started[:] = [child for child in _started if child.poll() is None]
+
+
 def end(f: Feature, child: object) -> None:
     """End f's child of the record child: freeze its tree group by group, kill every group, wait for them; then sweep
     the containers, then the logins its calls left in f's homes."""
-    pid = _live(f, child, ps_listing())
+    pid = live(f, child, ps_listing())
     if pid is not None:
         _kill_tree(pid)
     _ = sandbox.sweep()
@@ -139,7 +175,7 @@ def _kill_tree(pid: int) -> None:
                 f"the tree of child {pid} is still there {END_SECONDS:g} s after KILL"
             )
         time.sleep(END_POLL_SECONDS)
-    _started[:] = [child for child in _started if child.poll() is None]
+    reap()
 
 
 def _rows() -> list[tuple[int, int, int, str]]:

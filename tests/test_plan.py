@@ -28,7 +28,7 @@ for path in (ROOT, HERE):
 
 import kit
 
-from rudnik import call, conf, order, seats, spec
+from rudnik import call, conf, order, project, seats, spec
 
 ORDER = "specs/ORDER.md"
 PLAN = "PLAN.md"
@@ -688,7 +688,7 @@ def test_a_faulty_answer_becomes_a_question_and_a_stale_or_replaced_run_commits_
     armed = tmp_path / "armed"
     _fake(tmp_path, f"touch {shlex.quote(str(armed))}\n{good}")
     seen = {"fetch": 0, "push": 0}
-    real_run = order._run
+    real_run = project.raw
 
     def lands_other(files: dict[str, str | None]) -> None:
         text = _show(bare, ORDER)
@@ -703,7 +703,7 @@ def test_a_faulty_answer_becomes_a_question_and_a_stale_or_replaced_run_commits_
                 _push(bare, lands_other, "another spec in the race")
         return real_run(repo, *args, **kw)  # pyright: ignore[reportArgumentType]
 
-    monkeypatch.setattr(order, "_run", run)
+    monkeypatch.setattr(project, "raw", run)
     got = plan.cut("raced")
     assert _answered(got) == "stale", got
     assert seen == {"fetch": 2, "push": 2}, f"make ran {seen['fetch']} times: {seen}"

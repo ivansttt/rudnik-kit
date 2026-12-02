@@ -41,7 +41,7 @@ from test_stops import (  # pyright: ignore[reportImplicitRelativeImport]
     _Walk,  # pyright: ignore[reportPrivateUsage]
 )
 
-from rudnik import cli, conf, ledger, loop, order, project, quota
+from rudnik import cli, conf, ledger, loop, order, project, quota, stops
 from rudnik.feature import Feature
 
 FAR = 7200  # a timed wait W keeps while M walks
@@ -160,7 +160,7 @@ def test_a_wait_goes_on_by_itself_and_keeps_the_count(
             TURNS, 3
         )
         with pytest.raises((ValueError, LookupError, cli.Refused)):
-            loop.wait(w, "nonsense", "no such cause")
+            stops.wait(w, "nonsense", "no such cause")
         assert box.records(settled, "wait") == [], box.records(settled, "wait")
 
         # A time as Unix seconds and the same moment as ISO Z set the same `until`; each new code is one record.
@@ -279,7 +279,7 @@ def test_a_wait_goes_on_by_itself_and_keeps_the_count(
                 f"{code}:"
             ), held
             assert w.status.get("wait") is None, w.status
-            loop.lift(w, "")
+            stops.lift(w, "")
         # `remote` with no time, once its past waits fill its clock: the backoff is its until, and it stops too.
         with w.hold() as status:
             waited = status.get("waited")
@@ -320,7 +320,7 @@ def test_a_wait_goes_on_by_itself_and_keeps_the_count(
 
         # A retry keeps the round and the turns: the round stays 2, and the next round is the cap again.
         r = box.feature(kinds["rounds"])
-        loop.lift(r, "")
+        stops.lift(r, "")
         assert r.status.get("round") == 2 and r.status.get("step") == "building", (
             r.status
         )
@@ -337,7 +337,7 @@ def test_a_wait_goes_on_by_itself_and_keeps_the_count(
             + "\nMended: the check is named.\n"
         )
         _to_main(box, {spec_file: mended})
-        loop.lift(r, "")
+        stops.lift(r, "")
         _turn(r, TURNS["rounds"][1])
         assert r.status.get("stopped") is None and r.status.get("round") == 1, r.status
         _turn(r, TURNS["rounds"][1])

@@ -51,7 +51,8 @@ def _os_release(text: str) -> dict[str, str]:
     return fields
 
 
-def _cores(root: Path) -> int:
+def cores(root: Path) -> int:
+    """The cores this process may run on, capped by the cgroup's cpu.max under root; `just check` halves it (spec 351)."""
     cores = (
         len(os.sched_getaffinity(0))
         if hasattr(os, "sched_getaffinity")
@@ -147,7 +148,7 @@ def machine(root: str = "/") -> Table:
         "wsl": "microsoft" in version.lower(),
         "arch": platform.machine(),
         "box": socket.gethostname().split(".")[0],
-        "cores": _cores(base),
+        "cores": cores(base),
         "ram_gb": _ram_gb(base),
         "disk_free_gb": _disk_free_gb(),
         "gpu": _gpu(base),

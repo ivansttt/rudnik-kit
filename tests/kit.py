@@ -60,6 +60,7 @@ def home(tmp: Path) -> dict[str, str]:
         RUDNIK_CONFIG=str(tmp / "config"),
         RUDNIK_STATE=str(tmp / "state"),
         RUDNIK_NO_ALERTS="1",
+        RUDNIK_NO_CLAUDE_USAGE="1",
         PATH=os.pathsep.join(filter(None, [str(bin_dir), os.environ.get("PATH")])),
         GIT_CONFIG_GLOBAL="/dev/null",
         GIT_CONFIG_NOSYSTEM="1",

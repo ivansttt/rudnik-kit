@@ -10,7 +10,6 @@ from rudnik import (
     cli,
     conf,
     feature,
-    loop,
     order,
     project,
     quota,
@@ -18,14 +17,17 @@ from rudnik import (
     route,
     seats,
     spec,
+    stops,
     take,
 )
+from rudnik.ticks import tidy
 from rudnik.verbs.seats import login_ends
 
 SHOWN = 3  # ready specs and landed specs shown, each
 DAY_SECONDS = 24 * 60 * 60
 STEP_ROLES = {"building": "build", "gated": "review"}
 COUNTED = ("landed", "building", "ready", "stopped")
+BY_HAND = "remove it by hand, with podman unshare rm -rf when a container's user owns what is in it"
 # Spec 230: a project whose add did not finish has a clone but no order on main; the url may hold a password.
 UNSET = "not set up: origin/main has no specs/ORDER.md; rudnik add <its git url> --yes pushes it, or says what main needs first"
 
@@ -80,6 +82,9 @@ def main(args: list[str]) -> int:
         print(
             f"paused: this box takes nothing new until {_when(until, False)}; rudnik pause --off"
         )
+    for stamp in sorted(conf.state_dir().glob("*/tidy")):  # spec 329
+        for path, since in tidy.left(stamp.parent.name).items():
+            print(f"tidy: cannot remove {path} since {since}; {BY_HAND}")
     orders = {
         name: order.read(project.main(name)).specs()
         for name in every
@@ -121,7 +126,7 @@ def _route(board: Seats, job: str, authors: list[str]) -> str:
 def _held(board: Seats, authors: list[str]) -> str:
     """The first line when nothing can land; "" when something can."""
     whys = [board.why_none("build", []), board.why_none("review", authors)]
-    if any(why and why[0] == loop.ONE_FAMILY for why in whys):
+    if any(why and why[0] == take.ONE_FAMILY for why in whys):
         add = route.second(board.here, board.ranks) or "add a seat of another family"
         return f"held: nothing is built and nothing lands without a second model family; {add}"
     first = next((why for why in whys if why), None)
@@ -187,7 +192,7 @@ def _stop(words: list[str], status: feature.Status | None) -> str:
 
 def _building(words: list[str], status: feature.Status | None, board: Seats) -> str:
     box = words[0]
-    if box != loop.BOX:
+    if box != stops.BOX:
         return f"building on {box}"
     if status is None:
         return "building"

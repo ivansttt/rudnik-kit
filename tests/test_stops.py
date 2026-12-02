@@ -44,7 +44,7 @@ from test_loop import (  # pyright: ignore[reportImplicitRelativeImport]
     _until,  # pyright: ignore[reportPrivateUsage]
 )
 
-from rudnik import cli, conf, loop, order, plan
+from rudnik import cli, conf, loop, order, plan, stops
 from rudnik.feature import Feature, Status
 
 SLOTS = 20
@@ -668,7 +668,7 @@ def test_a_stop_names_its_cause(
         # A code outside the list raises, and stops nothing.
         f = box.feature(red)
         with pytest.raises((ValueError, LookupError, cli.Refused)):
-            loop.stop(f, "nonsense", "no such cause")
+            stops.stop(f, "nonsense", "no such cause")
         assert f.status.get("stopped") is None, f.status
 
         # `red x` at gated at rounds 0 to 2, `building` between: the third stops as `rounds` at round 2, naming it,

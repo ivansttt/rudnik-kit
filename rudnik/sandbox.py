@@ -14,27 +14,16 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from rudnik import call, cli, conf, reach
-from rudnik.mounts import (  # DEFAULT_BASE, base_of, gives_gpu and node_of are read as sandbox.<name> too
-    DEFAULT_BASE,  # noqa: F401
-    _gpu,  # pyright: ignore[reportPrivateUsage]
-    _image,  # pyright: ignore[reportPrivateUsage]
-    _mount,  # pyright: ignore[reportPrivateUsage]
-    _project,  # pyright: ignore[reportPrivateUsage]
-    base_of,  # noqa: F401
-    gives_gpu,  # noqa: F401
-    node_of,  # noqa: F401
-)
-from rudnik.sweep import (  # QUERY_SECONDS, _owners and _sweep are read as sandbox.<name> too
+from rudnik import call, cli, conf, mounts, reach
+from rudnik.mounts import mount
+from rudnik.sweep import (
     OWNER_LABEL,
-    QUERY_SECONDS,  # noqa: F401
     Cannot,
-    _end,  # pyright: ignore[reportPrivateUsage]
-    _end_all,  # pyright: ignore[reportPrivateUsage]
-    _executable,  # pyright: ignore[reportPrivateUsage]
-    _me,  # pyright: ignore[reportPrivateUsage]
-    _owners,  # noqa: F401  # pyright: ignore[reportPrivateUsage]
-    _sweep,  # pyright: ignore[reportPrivateUsage]
+    end_all,
+    end_named,
+    executable,
+    me,
+    sweep_dead,
 )
 
 # kind: (network on, tree and deps read-only, the limits table it takes)
@@ -101,10 +90,11 @@ def run(
     home: Path | None = None,
     deps: Path | None = None,
     project: str | None = None,
+    tools: Path | None = None,
 ) -> int:
     """Run cmd in its container with output appended to log, and return its exit; 124 at timeout, HUNG when silent.
 
-    The container runs project's image when project is given, else the image of the project tree lies under.
+    The container runs project's image when project is given, else the image of the project tree lies under, tools too.
 
     However it is left, the client's process group is killed and waited for first, then the container is
     ended by its name, so the client cannot create the container after it was ended.
@@ -115,14 +105,15 @@ def run(
     if runtime is None:
         _say_no_sandbox()
         bare_env = {**env, **_deps_env(deps, env.get("PATH"))}
-        return _spawn(_bare_line(cmd, tree, deps), tree, bare_env, timeout, log)
+        return spawn(_bare_line(cmd, tree, deps), tree, bare_env, timeout, log)
     name = _name(kind)
     line = _container(runtime, cmd, tree, kind, env, home, deps, name, project)
-    _ = _sweep(runtime)
+    line[2:2] = mounts.tools_args(runtime, tools)  # options after `run`
+    _ = sweep_dead(runtime)
     try:
-        code = _spawn(line, None, _client_env(env), timeout, log)
+        code = spawn(line, None, client_env(env), timeout, log)
     finally:
-        _end(runtime, name)
+        end_named(runtime, name)
     if code in RUNTIME_FAILED:
         raise Cannot(f"{runtime} could not run {name}: {_last_line(log)}")
     return code
@@ -147,7 +138,7 @@ def wrapper(
         yield lambda cmd, env: _bare_command(cmd, tree, env, deps, home)
         return
     passes = reach.allowed(hosts) if hosts is not None and KINDS[kind][0] else None
-    _ = _sweep(runtime)
+    _ = sweep_dead(runtime)
     names: list[str] = []
     own = _name(kind)
 
@@ -158,7 +149,7 @@ def wrapper(
 
     with (
         reach.egress(runtime, tree, own, passes) as joins,
-        reach.ending(lambda: _end_all(runtime, names), "its containers"),
+        reach.ending(lambda: end_all(runtime, names), "its containers"),
     ):
         yield wrap
 
@@ -173,14 +164,14 @@ def sweep() -> list[str]:
     runtime = _runtime()
     if runtime is None:
         return []
-    return _sweep(runtime)
+    return sweep_dead(runtime)
 
 
 def end(name: str) -> None:
     """Remove the container by force; return once the runtime no longer lists the name, compared whole."""
     runtime = _runtime()
     if runtime is not None:
-        _end(runtime, name)
+        end_named(runtime, name)
 
 
 def _runtime() -> str | None:
@@ -232,26 +223,6 @@ def _name(kind: str) -> str:
     return f"rudnik-{kind}-{secrets.token_hex(6)}"
 
 
-def _limits(table: conf.Table, which: str) -> tuple[float, float]:
-    limits = table.get("limits")
-    chosen = limits.get(which) if conf.is_table(limits) else None
-    mem, cpus = (
-        (chosen.get("mem_gb"), chosen.get("cpus"))
-        if conf.is_table(chosen)
-        else (None, None)
-    )
-    if (
-        not isinstance(mem, int | float)
-        or not isinstance(cpus, int | float)
-        or mem <= 0
-        or cpus <= 0
-    ):
-        raise cli.Refused(
-            f"limits.{which} needs mem_gb and cpus above 0: run `rudnik init`"
-        )
-    return mem, cpus
-
-
 def _deps_env(deps: Path | str | None, path: str | None) -> dict[str, str]:
     """Where what a project installs lives, so a gate without network finds what its setup installed."""
     if deps is None:
@@ -290,7 +261,7 @@ def _bare_line(cmd: list[str], tree: Path, deps: Path | None) -> list[str]:
     return ["sh", "-c", script, str(tree), *cmd]
 
 
-def _client_env(env: dict[str, str]) -> dict[str, str]:
+def client_env(env: dict[str, str]) -> dict[str, str]:
     """The runtime client's environment: env, which it hands over by name, and what the client needs of the host."""
     host = {key: os.environ[key] for key in CLIENT_HOST_VARIABLES if key in os.environ}
     return {**host, **env}
@@ -310,29 +281,29 @@ def _container(
 ) -> list[str]:
     network, read_only, which = KINDS[kind]
     table = conf.load()
-    image = _image(table, project or _project(tree))
-    mem, cpus = _limits(table, which)
+    image = mounts.image(table, project or mounts.project_of(tree))
+    mem, cpus = conf.limit(which, "mem_gb"), conf.limit(which, "cpus")
     user = (
         ["--userns=keep-id"]
         if runtime == "podman"
         else ["--user", f"{os.getuid()}:{os.getgid()}"]
     )
     line = [
-        _executable(runtime), "run", "--rm", "--interactive", "--name", name,
+        executable(runtime), "run", "--rm", "--interactive", "--name", name,
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", str(PROCESS_LIMIT),
         "--memory", f"{int(mem * 1024)}m", "--cpus", str(cpus), *user,
-        "--label", f"{OWNER_LABEL}={_me()}",
-        "--mount", _mount(runtime, tree, WORK, read_only=read_only), "--workdir", WORK,
+        "--label", f"{OWNER_LABEL}={me()}",
+        "--mount", mount(runtime, tree, WORK, read_only=read_only), "--workdir", WORK,
     ]  # fmt: skip
     line += joins[0] if network else ["--network", "none"]
     if kind in ("gate", "build"):
-        line += _gpu(runtime, table)
+        line += mounts.gpu(runtime, table)
     fixed = dict(joins[1]) if network else {}
     if home is not None:
-        line += ["--mount", _mount(runtime, home, CONTAINER_HOME, read_only=False)]
+        line += ["--mount", mount(runtime, home, CONTAINER_HOME, read_only=False)]
         fixed["HOME"] = CONTAINER_HOME
     if deps is not None:
-        line += ["--mount", _mount(runtime, deps, DEPS, read_only=read_only)]
+        line += ["--mount", mount(runtime, deps, DEPS, read_only=read_only)]
         fixed |= _deps_env(DEPS, env.get("PATH"))
     # env goes by name alone, its values through the client's environment; the kit's own, secret-free, by value.
     line += [arg for key in env if key not in fixed for arg in ("--env", key)]
@@ -342,7 +313,7 @@ def _container(
     return [*line, image, *cmd]
 
 
-def _spawn(
+def spawn(
     line: list[str], cwd: Path | None, env: dict[str, str], timeout: float, log: Path
 ) -> int:
     """Run line with its output appended to log, and return its exit, 124 at timeout, HUNG when log stops growing.
@@ -378,7 +349,7 @@ def _spawn(
                 with suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
                 exit_code, gone = process.wait(), time.monotonic() + call.GRACE_SECONDS
-                while call._group_runs(process.pid) and time.monotonic() < gone:  # pyright: ignore[reportPrivateUsage]
+                while call.group_runs(process.pid) and time.monotonic() < gone:
                     time.sleep(POLL_SECONDS / 5)
             # A leader our SIGKILL did not end exited on its own: its exit is the step's, whatever the clock said.
             if code is None or exit_code != -signal.SIGKILL:

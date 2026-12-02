@@ -1,0 +1,4 @@
+# How the kit is checked, as the gate checks a project: the update plug-in runs these on each release's own tree, setup
+# with the network in a setup sandbox and check without in a gate sandbox, before it proves the release (spec 341).
+setup = "python3 -m pip install -q -e . pytest pytest-xdist ruff cryptography"
+check = "just check"

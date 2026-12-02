@@ -1,4 +1,4 @@
-"""Keep `rudnik run` (and `rudnik board` as rudnik-board.service, when installed) going as user services past logout and reboot: `rudnik service install | remove | status`."""
+"""Keep `rudnik run` (and `rudnik board` as rudnik-board.service, when installed, and the local seat's ollama) going as user services past logout and reboot: `rudnik service install | remove | status`."""
 
 import os
 import platform
@@ -6,19 +6,22 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import urllib.parse
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from rudnik import cli, conf
+from rudnik import cli, conf, local, seats
 from rudnik.verbs import doctor
 
 UNIT = "rudnik.service"
 BACK = "rudnik-back.service"  # with the update plug-in: its put-back, when the loop cannot start (spec 275)
+OLLAMA = "rudnik-ollama.service"  # with [seats.local] on this box: its model server (spec 335)
 UNITS = {
     "run": (UNIT, "the loop that moves every project's features a step a tick"),
     "board": ("rudnik-board.service", "the board page on 127.0.0.1"),
     "update": (BACK, "the last kit back when a new one cannot start"),
+    "ollama": (OLLAMA, "the model server the local seat reviews with"),
 }
 # launchd's labels on macOS (spec 289), and launchctl's exits for a service not loaded ("No such process", "Could not find
 # service").
@@ -33,6 +36,8 @@ SYSTEMCTL_SECONDS = 60.0
 LOG_LINES = "10"
 # systemd's escapes inside a double-quoted Environment= item; `%` is a specifier, so doubled.
 QUOTING = str.maketrans({"%": "%%", "\\": "\\\\", '"': '\\"'})
+# An Exec line's arguments past the executable: systemd substitutes $NAME and ${NAME} there too.
+ARGUMENT = str.maketrans({"%": "%%", "\\": "\\\\", '"': '\\"', "$": "$$"})
 
 
 def main(args: list[str]) -> int:
@@ -53,15 +58,27 @@ def _install() -> int:
     variables = _service_variables()
     rudnik = _rudnik()
     verbs = ["run", *sorted({v for v, _, _ in cli.plugin_verbs() if v in UNITS})]
+    ollama, served = _ollama(), _unit_path(OLLAMA)
+    verbs += ["ollama"] if ollama else []
+    was = served.read_text(encoding="utf-8") if served.exists() else ""
+    # The seat moved off this box, or ollama off PATH: the unit there goes (spec 335).
+    if was and not ollama:
+        _ = _systemctl("disable", "--now", OLLAMA)
+        served.unlink()
+        print(f"removed {served}")
     for verb in verbs:
         path = _unit_path(UNITS[verb][0])
         path.parent.mkdir(parents=True, exist_ok=True)
         text = _unit(rudnik, verb, variables, back="update" in verbs)
-        _ = path.write_text(text if verb != "update" else _back(), encoding="utf-8")
+        text = ollama if verb == "ollama" else _back() if verb == "update" else text
+        _ = path.write_text(text, encoding="utf-8")
     _ = _systemctl("daemon-reload")
     for unit in (UNITS[verb][0] for verb in verbs if verb != "update"):
         _ = _systemctl("enable", "--now", unit)
         print(f"installed {_unit_path(unit)}; it runs as {unit}")
+    # enable --now leaves a running server where the old unit said.
+    if was and ollama and was != ollama:
+        _ = _systemctl("restart", OLLAMA)
     return _proved(variables)
 
 
@@ -233,7 +250,7 @@ def _back() -> str:
     """rudnik-back.service (spec 275): when the loop's unit hit its start limit and the update plug-in left its put-back
     script, run it, then start the loop again."""
     script = str(conf.state_dir().resolve() / "update" / "back.sh")
-    script = f'"{_one_line("the put-back script", script).translate(QUOTING)}"'
+    script = f'"{_one_line("the put-back script", script).translate(ARGUMENT)}"'
     systemctl = shutil.which("systemctl") or "/usr/bin/systemctl"
     result = f"$$({systemctl} --user show -p Result --value {UNIT})"
     return (
@@ -246,6 +263,29 @@ def _back() -> str:
         f"ExecStart=/bin/sh {script}\n"
         f"ExecStartPost={systemctl} --user reset-failed {UNIT}\n"
         f"ExecStartPost={systemctl} --user start {UNIT}\n"
+    )
+
+
+def _ollama() -> str:
+    """rudnik-ollama.service (spec 335) when [seats.local] names a model on a url of this box and ollama is on PATH: it
+    waits while another server answers where the url points (`ollama list` exits 0), then serves there; "" else."""
+    row = seats.table().get(local.NAME)
+    url, model = local.endpoint(row) if conf.is_table(row) else ("", "")
+    found = shutil.which("ollama")
+    try:
+        where = urllib.parse.urlsplit(url)
+        host = f"{where.hostname}:{where.port}" if where.port else where.hostname
+    except ValueError:  # a url Python cannot read (`http://[localhost:11434/v1`): no unit, as for a server elsewhere
+        return ""
+    if not model or where.hostname not in ("127.0.0.1", "localhost") or not found:
+        return ""
+    binary = _one_line("ollama's path", str(Path(found).absolute()))
+    quoted = f'"{binary.translate(ARGUMENT)}"'
+    wait = 'while "$$0" list >/dev/null 2>&1; do sleep 10; done; exec "$$0" serve'
+    return (
+        f"[Unit]\nDescription=rudnik: {UNITS['ollama'][1]}\n\n[Service]\n"
+        f"Environment=\"OLLAMA_HOST={host}\"\nExecStart=/bin/sh -c '{wait}' {quoted}\n"
+        "Restart=always\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n"
     )
 
 

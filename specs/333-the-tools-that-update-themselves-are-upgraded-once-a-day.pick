@@ -1,0 +1,23 @@
+records 42beb03f9ca66a745ae1d4bb8a72e98fe260982f
+tests/test_add.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt
+tests/test_alerts_stop.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_board.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_board_answer.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_board_health.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_board_tools.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_demo.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt
+tests/test_doctor.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt
+tests/test_doctor_misses.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt
+tests/test_lock.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt
+tests/test_lock_freeze.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt
+tests/test_module_budget.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_rehearse.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_rehearse_plea_judged.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_remove.py  its record names rudnik/ticks/upgrade.py
+tests/test_sandbox.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_service.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt
+tests/test_update_release.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_update_switch.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_update_trial.py  its record names plugins/board/rudnik_board/tools.py
+tests/test_upgrade_tick.py  the spec names it
+tests/test_workers_spread.py  its record names tests/grants/333-the-tools-that-update-themselves-are-upgraded-once-a-day.txt

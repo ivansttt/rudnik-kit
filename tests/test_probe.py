@@ -176,6 +176,7 @@ class Endpoints:
 
     def __init__(self) -> None:
         self.answers: dict[str, tuple[int, bytes]] = {}
+        self.headers: dict[str, dict[str, str]] = {}  # a path's own answer headers
         self.heard: list[dict[str, object]] = []
         outer = self
 
@@ -200,6 +201,8 @@ class Endpoints:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(answer)))
+                for name, value in outer.headers.get(where, {}).items():
+                    self.send_header(name, value)
                 self.end_headers()
                 _ = self.wfile.write(answer)
 
@@ -446,7 +449,7 @@ def test_a_reading_comes_from_the_vendors_own_cli_or_api_and_a_failure_is_unknow
     _secrets_absent([printed.out, printed.err, caplog.text], keys, "a log")
 
 
-def test_a_seat_under_its_reserve_steps_behind_after_a_tick(
+def test_a_seat_under_its_reserve_is_out_until_its_window_resets_after_a_tick(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert probe_tick is not None, "rudnik/ticks/probe.py does not exist"
@@ -487,12 +490,17 @@ def test_a_seat_under_its_reserve_steps_behind_after_a_tick(
         assert kept.resets == codex_resets[0]
         assert kept.unit == "window"
 
-        # Routing built from it puts the seat under its reserve behind Kimi.
+        # Under its reserve, the seat is paused until that window resets and routing leaves it out (spec 319).
+        held = quota.paused(stamp)
+        assert "codex" in held, "a seat under its reserve was not paused"
+        assert held["codex"] == (codex_resets[0], probe_tick.LOW), held
+        assert "kimi" not in held, held
         left = {name: reading.left for name, reading in readings.items()}
         picked = route.choices(
-            "review", role.seats_here(), ranks, paused=quota.paused(stamp), left=left
+            "review", role.seats_here(), ranks, paused=held, left=left
         )
-        assert [choice.seat for choice in picked][:2] == ["kimi", "codex"], picked
+        assert [choice.seat for choice in picked][:1] == ["kimi"], picked
+        assert "codex" not in [choice.seat for choice in picked], picked
 
         # A second tick within ten minutes starts no reader.
         probe_tick.tick("demo")
@@ -509,3 +517,132 @@ def test_a_seat_under_its_reserve_steps_behind_after_a_tick(
             assert KIMI_KEY.encode() not in path.read_bytes(), (
                 f"{path} holds Kimi's key"
             )
+
+
+def test_a_seat_the_probe_reads_as_spent_is_paused_until_its_window_resets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert probe_tick is not None, "rudnik/ticks/probe.py does not exist"
+    box = Box(tmp_path, monkeypatch, keys={"KIMI_API_KEY": KIMI_KEY})
+    web = box.endpoints
+    try:
+        box.config(f"[seats.kimi]\nprobe_url = {json.dumps(web.url(KIMI_PATH))}\n")
+        now = int(time.time())
+        codex_resets = (now + HOUR, now + 3 * DAY)
+        # Codex's five hours are spent, its week is not: the window with least left counts.
+        box.codex(limits=_codex_limits(100, 50, codex_resets))
+        web.answers[KIMI_PATH] = (
+            200,
+            _kimi_usages(20, 10, (now + 4 * DAY, now + 2 * HOUR)),
+        )
+        probe_tick.tick("demo")
+        _all_exited(box.servers())
+        stamp = time.time()
+        held = quota.paused(stamp)
+        assert "codex" in held, "a spent Codex seat was not paused"
+        assert held["codex"][0] == codex_resets[0], held
+        assert "kimi" not in held, held
+
+        # Paused, the spent seat is not tried in any role, though it is the first ranked reviewer.
+        ranks = route.load_ranks()
+        for job in ("build", "review", "plan"):
+            picked = route.choices(job, role.seats_here(), ranks, paused=held)
+            assert "codex" not in [choice.seat for choice in picked], (job, picked)
+
+        # Its window reset, the pause is gone and the seat is tried again.
+        assert "codex" not in quota.paused(codex_resets[0] + 1)
+
+        # A seat with some left is noted and not paused (unchanged).
+        assert quota.readings(stamp)["kimi"].left == pytest.approx(0.8)
+
+        # Past it, the app-server gives no window: unread, Codex is out while a reading would live (spec 347). The kit's
+        # home sets RUDNIK_NO_CLAUDE_USAGE, under which no Codex seat is held unread; this box has no Claude token.
+        monkeypatch.delenv("RUDNIK_NO_CLAUDE_USAGE")
+        box.codex(limits={})
+        later = codex_resets[0] + 1
+        monkeypatch.setattr(time, "time", lambda: later)
+        probe_tick.tick("demo")
+        _all_exited(box.servers())
+        assert len(box.servers()) == 2, "the tick did not ask Codex's app-server"
+        unread = quota.paused(later).get("codex")
+        assert unread is not None, (
+            "a Codex seat the probe could not read was not paused"
+        )
+        assert unread[1] == probe_tick.UNREAD, unread
+        assert later < unread[0] <= later + quota.READING_LIFETIME, unread
+
+        # A box with no `codex` has no Codex seat: a tick starts and pauses nothing for it.
+        (box.tmp / "bin" / "codex").unlink()
+        gone = unread[0] + 1
+        monkeypatch.setattr(time, "time", lambda: gone)
+        assert "codex" not in role.seats_here()
+        probe_tick.tick("demo")
+        assert len(box.servers()) == 2, "a box with no codex started its app-server"
+        assert "codex" not in quota.paused(gone), "a box with no codex paused it"
+    finally:
+        web.close()
+
+
+def test_a_spent_seat_is_out_until_its_last_spent_window_and_its_reading_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert probe_tick is not None, "rudnik/ticks/probe.py does not exist"
+    box = Box(tmp_path, monkeypatch, keys={"KIMI_API_KEY": KIMI_KEY})
+    web = box.endpoints
+    try:
+        box.config(f"[seats.kimi]\nprobe_url = {json.dumps(web.url(KIMI_PATH))}\n")
+        now = int(time.time())
+        codex_resets = (now + HOUR, now + 3 * DAY)
+        # Both of Codex's windows are spent: it is out until the later one resets, not the first.
+        box.codex(limits=_codex_limits(100, 100, codex_resets))
+        # Kimi's five hours read spent with a reset already past: it is out while that reading lives.
+        web.answers[KIMI_PATH] = (
+            200,
+            _kimi_usages(20, 100, (now + 4 * DAY, now - 60)),
+        )
+        probe_tick.tick("demo")
+        _all_exited(box.servers())
+        held = quota.paused(time.time())
+        assert held["codex"][0] == codex_resets[1], held
+        assert "kimi" in held, "a spent reading with its reset past paused nothing"
+        assert now + quota.READING_LIFETIME <= held["kimi"][0], held
+        assert held["kimi"][0] < now + quota.READING_LIFETIME + HOUR, held
+    finally:
+        web.close()
+
+
+def test_a_spent_seat_stays_paused_while_a_slow_probe_reading_lives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert probe_tick is not None, "rudnik/ticks/probe.py does not exist"
+    assert probe is not None, "rudnik/probe.py does not exist"
+    box = Box(tmp_path, monkeypatch, keys={"KIMI_API_KEY": KIMI_KEY})
+    web = box.endpoints
+    try:
+        box.config(f"[seats.kimi]\nprobe_url = {json.dumps(web.url(KIMI_PATH))}\n")
+        now = int(time.time())
+        clock = [float(now)]
+        monkeypatch.setattr(time, "time", lambda: clock[0])
+        # The probe takes a minute and reads Kimi spent, its reset already past.
+        web.answers[KIMI_PATH] = (
+            200,
+            _kimi_usages(20, 100, (now + 4 * DAY, now - HOUR)),
+        )
+        reading = probe.reading
+
+        def slow(seat: str, row: dict[str, object]) -> object:
+            got = reading(seat, row)
+            clock[0] += 60
+            return got
+
+        monkeypatch.setattr(probe, "reading", slow)
+        probe_tick.tick("demo")
+        noted = quota.readings(clock[0])["kimi"].noted
+        # Just before its reading ends, the seat is still paused.
+        last = noted + quota.READING_LIFETIME - 1
+        assert "kimi" in quota.readings(last), "the reading ended early"
+        assert "kimi" in quota.paused(last), (
+            "a spent seat was unpaused while its reading lived"
+        )
+    finally:
+        web.close()

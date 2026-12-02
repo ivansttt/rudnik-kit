@@ -40,7 +40,9 @@ def due(name: str) -> str | None:
     )
 
 
-def _without(read: plan.Read, stopped: str) -> tuple[order.Order, set[str], Seen]:
+def _without(
+    read: plan.Read, stopped: str
+) -> tuple[order.Order, dict[str, set[str]], Seen]:
     """The order with stopped withdrawn, the files its open specs name (stopped's own left out, no other's), and
     stopped's line and text as they were: what an answer is checked against, on each main it may land on."""
     held = plan.order_of(read)
@@ -56,7 +58,7 @@ def split(name: str, stopped: str) -> plan.Cut:
     whys = reversed(_stops(name)[0].get(stopped, [])[-STOPS:])
     bounds = f"Bounds: a spec names at most {MAX_FILES} files and {MAX_TESTS} tests, and runs to at most {MAX_LINES} lines."
     needs = "It needs only ids of the answer or open specs, never this spec: the same commit withdraws it."
-    files = f"Files open specs name: {', '.join(sorted(taken)) or '(none)'}"
+    files = f"Files open specs name: {plan.holding(taken)}"
     prompt = "\n".join(
         [SPLIT, *whys, "", plan.SHAPES, bounds, needs, files, "", seen[1] or ""]
     )

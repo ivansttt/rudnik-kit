@@ -22,7 +22,7 @@ for path in (HERE, ROOT):
 import kit  # pyright: ignore[reportImplicitRelativeImport]
 from test_steps import VENDOR_PREFIXES  # pyright: ignore[reportImplicitRelativeImport]
 
-from rudnik import cli, conf, feature, loop, quota
+from rudnik import cli, conf, feature, quota, stops
 
 MINE = "upper-mine"
 OTHER = "lower-mine"
@@ -92,7 +92,7 @@ def _project(
 
 
 def _stopped(project: str, spec: str, sha: str, claim: str, why: str) -> None:
-    """A feature this box holds, stopped by loop.stop's shape in its status."""
+    """A feature this box holds, stopped by stops.stop's shape in its status."""
     f = feature.start(project, spec, sha, claim)
     with f.hold() as status:
         status["round"] = 2
@@ -161,7 +161,7 @@ def test_status_puts_the_users_stops_first_and_explains_every_wait(
     _fake(tmp_path, "claude")
     _fake(tmp_path, "codex")
 
-    box = loop.BOX
+    box = stops.BOX
     specs = {
         OLD: _spec("src/gear.py"),
         HALT: _spec("src/hoist.py"),

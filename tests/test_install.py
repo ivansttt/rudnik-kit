@@ -398,3 +398,102 @@ def test_join_checks_uv_first_and_installs_hidden_plugins(tmp_path: Path) -> Non
     head = f"uv tool install --force {checkout}"
     withs = installs[0][len(head) :].split(" --with ")[1:]
     assert sorted(withs) == [f"{checkout}/plugins/{n}" for n in (".company", "alpha")]
+
+
+def test_join_turns_lingering_on_before_doctor(tmp_path: Path) -> None:
+    """Spec 331: under --join, a user loginctl reads as not lingering gets `loginctl enable-linger "$USER"`, without sudo,
+    right before doctor, whose linger miss would stop the run; a lingering user, a box without loginctl and a run
+    without --join get no call. The fake doctor misses as doctor's `lingering` does: loginctl on PATH, user not lingering."""
+    base = tmp_path.resolve()
+    box, uv_dir, logind, bin_dir = (base / d for d in ("box", "uv", "logind", "bin"))
+    bin_dir.mkdir()
+    log, lingers = base / "calls.log", base / "lingers"
+    template = base / "installed-rudnik"
+    _fake(
+        template,
+        """log "$0" "$@"
+if [ "$1" = doctor ] && command -v loginctl >/dev/null && [ "$FAKE_LINGER" != yes ] && [ ! -e "$FAKE_LINGERS" ]; then
+  exit 1
+fi""",
+    )
+    _fake(box / "sudo", 'log sudo "$@"')
+    _fake(box / "python3", "log python3 \"$@\"\nprintf '%s\\n' 'Python 3.12.1'")
+    _fake(box / "git", "log git \"$@\"\nprintf '%s\\n' 'git version 2.43.0'")
+    _fake(box / "podman", 'log podman "$@"')
+    _installer(uv_dir / "uv", "tool install --force", "tool dir --bin", template)
+    _fake(
+        logind / "loginctl",
+        """log loginctl "$@"
+case "$1" in
+show-user) printf '%s\\n' "$FAKE_LINGER" ;;
+enable-linger) [ "$FAKE_ENABLE_EXIT" != 0 ] || : > "$FAKE_LINGERS"; exit "$FAKE_ENABLE_EXIT" ;;
+esac""",
+    )
+    seen: list[str] = []
+
+    def run(
+        *args: str, linger: str = "no", enable: int = 0, dirs: tuple[Path, ...] = ()
+    ) -> tuple[int, str, list[str]]:
+        log.unlink(missing_ok=True)
+        lingers.unlink(missing_ok=True)
+        done = subprocess.run(
+            ["/bin/sh", str(INSTALL), *args],
+            cwd=base,
+            env={
+                "PATH": ":".join(str(d) for d in (box, uv_dir, *dirs)),
+                "HOME": str(base),
+                "USER": "kit",
+                "FAKE_LOG": str(log),
+                "FAKE_BIN": str(bin_dir),
+                "FAKE_INSTALL_EXIT": "0",
+                "FAKE_DIR_SILENT": "0",
+                "FAKE_LINGER": linger,
+                "FAKE_LINGERS": str(lingers),
+                "FAKE_ENABLE_EXIT": str(enable),
+            },
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        calls = log.read_text().splitlines() if log.exists() else []
+        seen.extend(calls)
+        return done.returncode, done.stdout + done.stderr, calls
+
+    asked = "loginctl show-user kit --property=Linger --value"
+    enabled = "loginctl enable-linger kit"
+    rudnik = f"{bin_dir}/rudnik"
+    join = ("--yes", "--join", "U1")
+
+    # Not lingering: asked and turned on between init and doctor, then add and service install; exit 0.
+    code, out, calls = run(*join, dirs=(logind,))
+    assert code == 0, (out, calls)
+    after = [f"{rudnik} init --yes", asked, enabled, f"{rudnik} doctor"]
+    assert calls[-6:] == [
+        *after,
+        f"{rudnik} add U1 --yes",
+        f"{rudnik} service install",
+    ], calls
+
+    # enable-linger refused (no polkit grant): doctor runs next, misses, and stops the run before add.
+    code, out, calls = run(*join, enable=1, dirs=(logind,))
+    assert code == 1 and calls[-3:] == [asked, enabled, f"{rudnik} doctor"], (
+        out,
+        calls,
+    )
+
+    # Lingering already: asked, never turned on, the run goes through.
+    code, out, calls = run(*join, linger="yes", dirs=(logind,))
+    assert code == 0 and asked in calls and enabled not in calls, (out, calls)
+    assert calls[-1] == f"{rudnik} service install", calls
+
+    # No loginctl on PATH: no call, service install as before.
+    code, out, calls = run(*join)
+    assert code == 0 and calls[-1] == f"{rudnik} service install", calls
+    # No --join: loginctl is never called, whatever doctor says.
+    code, out, calls = run("--yes", dirs=(logind,))
+    assert not any(c.startswith("loginctl") for c in calls), calls
+    code, out, calls = run("--dry-run")
+    assert "loginctl enable-linger" in out, out
+    assert not any(c.startswith("sudo") for c in seen), seen

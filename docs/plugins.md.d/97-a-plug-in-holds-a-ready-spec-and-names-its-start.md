@@ -23,7 +23,7 @@ held or passed spec is no stop and writes nothing: it stays `ready` on the order
 
 [^h1]: rudnik/cli.py "PLUGIN_HOLDS = "rudnik.holds""
 [^h2]: rudnik/cli.py "PLUGIN_STARTS = "rudnik.starts""
-[^h3]: rudnik/take.py "if w[:2] not in order.READY or each in passed or not _free(each, lines, read):"
+[^h3]: rudnik/take.py "if not _free(each, lines, read):"
 [^h4]: rudnik/cli.py "return sorted(asked, key=lambda entry: (package(entry), entry.name))"
 [^h5]: rudnik/take.py "if held(name, each) is None:"
 [^h6]: rudnik/take.py "name, "rev-parse", "--verify", "-q", f"{here}^{{commit}}""

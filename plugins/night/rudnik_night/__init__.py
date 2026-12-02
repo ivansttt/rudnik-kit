@@ -6,12 +6,11 @@ Spec 95.
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from rudnik import cli, conf, gate, loop, order, project
+from rudnik import children, cli, conf, gate, order, project, stops
 
 NIGHT = "refs/rudnik/night/"
 GREEN = NIGHT + "green"
@@ -33,8 +32,6 @@ LOG = "night.log"
 LISTED = "%(refname) %(objectname) %(contents:subject)"
 RUN_WORDS = 4  # run <project> <date> <record sha>
 Judged = dict[str, str]  # the gate's line on each sha of main checked tonight
-# Every child this process started and has not reaped.
-_started: list[subprocess.Popen[bytes]] = []
 
 
 def now() -> float:
@@ -44,7 +41,6 @@ def now() -> float:
 
 def tick(name: str) -> None:
     """Take today's night when it is due and no box has it, and start the child that checks main; never wait for it."""
-    _started[:] = [child for child in _started if child.poll() is None]
     project.fetch(name)
     started = now()
     local = time.localtime(started)  # the box's local date and time of day
@@ -55,7 +51,11 @@ def tick(name: str) -> None:
     main = _git(name, "rev-parse", "origin/main")
     if not _due(records, day, main, started):
         return
-    record: dict[str, object] = {"box": loop.BOX, "main": main, "started": int(started)}
+    record: dict[str, object] = {
+        "box": stops.BOX,
+        "main": main,
+        "started": int(started),
+    }
     taken = _record_commit(name, record)
     old = records.get(day, ("", {}))[0]
     if not _push(name, [(NIGHT + day, old, taken)]):
@@ -73,16 +73,7 @@ def start(argv: list[str]) -> None:
     folder; never waited for: a child that dies leaves its record running, and the three-hour takeover runs it again."""
     folder = conf.state_dir() / argv[3] / "night"
     folder.mkdir(parents=True, exist_ok=True)
-    with (folder / LOG).open("ab") as log:
-        child = subprocess.Popen(
-            argv,
-            cwd=folder,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    _started.append(child)
+    _ = children.start(argv, folder, folder / LOG)
 
 
 def run(name: str, date: str, taken: str) -> None:

@@ -3,16 +3,14 @@
 import os
 import re
 import secrets
-import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from rudnik import cli, conf
+from rudnik import cli, conf, project
 
 ORDER = "specs/ORDER.md"
 ATTEMPTS = 5
-GIT_TIMEOUT_SECONDS = 120
 SPEC = re.compile(r"\d+-\S+")
 NEXT = re.compile(r"next (\d+)")
 HOLD = re.compile(r"hold(?: (.*))?")  # the project's hold line (spec 259)
@@ -223,31 +221,19 @@ class Order:
 def _git(
     repo: Path, *args: str, env: dict[str, str] | None = None, stdin: str | None = None
 ) -> str:
-    done = _run(repo, *args, env=env, stdin=stdin)
+    done = project.raw(
+        repo, *args, env=env, stdin=None if stdin is None else _encode(stdin)
+    )
     if done.returncode != 0:
         raise cli.Refused(f"git {args[0]} in {repo}: {_decode(done.stderr).strip()}")
     return _decode(done.stdout).strip()
-
-
-def _run(
-    repo: Path, *args: str, env: dict[str, str] | None = None, stdin: str | None = None
-) -> subprocess.CompletedProcess[bytes]:
-    """Git in bytes both ways: text mode would turn a file's CRLF into LF on the way in."""
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        input=None if stdin is None else _encode(stdin),
-        env=env,
-        capture_output=True,
-        check=False,
-        timeout=GIT_TIMEOUT_SECONDS,
-    )
 
 
 def _identity(repo: Path, base: Mapping[str, str]) -> dict[str, str]:
     """base, with `rudnik` at `localhost` where neither it nor the repository names one."""
     env = dict(base)
     for key, default in (("name", "rudnik"), ("email", "rudnik@localhost")):
-        if _run(repo, "config", "--get", f"user.{key}").returncode == 0:
+        if project.raw(repo, "config", "--get", f"user.{key}").returncode == 0:
             continue
         for role in ("AUTHOR", "COMMITTER"):
             env.setdefault(f"GIT_{role}_{key.upper()}", default)
@@ -256,7 +242,7 @@ def _identity(repo: Path, base: Mapping[str, str]) -> dict[str, str]:
 
 def _reader(repo: Path, base: str) -> Callable[[str], str | None]:
     def read(path: str) -> str | None:
-        done = _run(repo, "show", f"{base}:{path}")
+        done = project.raw(repo, "show", f"{base}:{path}")
         return _decode(done.stdout) if done.returncode == 0 else None
 
     return read
@@ -303,7 +289,7 @@ def commit(
         sha = _git(repo, "commit-tree", tree, "-p", base, "-m", message, env=env)
         to = f"{sha}:refs/heads/main"
         with conf.locked(repo):  # a push moves origin/main in the clone too
-            pushed = _run(repo, "push", "--porcelain", "origin", to, env=remote)
+            pushed = project.raw(repo, "push", "--porcelain", "origin", to, env=remote)
             if pushed.returncode == 0:
                 _git(repo, "update-ref", "refs/remotes/origin/main", sha)
                 return sha

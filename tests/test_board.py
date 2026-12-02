@@ -12,6 +12,7 @@ and the page, served on a free port in a thread, read them with the two cards.""
 import contextlib
 import hashlib
 import http.client
+import importlib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from collections.abc import Callable, Iterator
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -34,7 +36,7 @@ for path in (HERE, ROOT):
 
 import kit  # pyright: ignore[reportImplicitRelativeImport]
 
-from rudnik import cli, conf, feature, loop, order, plan, project, quota
+from rudnik import cli, conf, feature, loop, order, plan, project, quota, stops
 from rudnik.verbs import doctor
 from rudnik.verbs.version import declared_version
 
@@ -189,9 +191,9 @@ def _card_of(home: _Home, cards: dict[str, str]) -> tuple[str, str]:
         if path.is_file() and path.stat().st_size < 4096
     ]
     mine = [
-        (ref, ref.removeprefix(f"{CARDS}{loop.BOX}-"))
+        (ref, ref.removeprefix(f"{CARDS}{stops.BOX}-"))
         for ref in cards
-        if any(ref.removeprefix(f"{CARDS}{loop.BOX}-") in text for text in texts)
+        if any(ref.removeprefix(f"{CARDS}{stops.BOX}-") in text for text in texts)
     ]
     assert len(mine) == 1, (sorted(cards), texts)
     ref, made = mine[0]
@@ -280,8 +282,8 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
             order.ORDER: (
                 "next 12\n"
                 f"{LANDED} landed {'5a' * 20}\n"
-                f"{BUILDING} {loop.BOX} building {B_CLAIM}\n"
-                f"{SPEC} {loop.BOX} stopped {CLAIM} {STOP_WHY}\n"
+                f"{BUILDING} {stops.BOX} building {B_CLAIM}\n"
+                f"{SPEC} {stops.BOX} stopped {CLAIM} {STOP_WHY}\n"
                 f"{WITHDRAWN} withdrawn\n"
                 f"{HELD_READY} ready\n"
                 f"{HELD_FREED} ready freed 1\n"
@@ -293,7 +295,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         "os": "Arch Linux",
         "version": "rolling",
         "wsl": False,
-        "box": loop.BOX,
+        "box": stops.BOX,
         "cores": 16,
         "ram_gb": 64,
         "disk_free_gb": 200,
@@ -392,7 +394,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         (a_card, a_id, "nvidia", a_machine),
         (b_card, b_id, "render", b_machine),
     ):
-        assert card.get("box") == loop.BOX and card.get("id") == made, card
+        assert card.get("box") == stops.BOX and card.get("id") == made, card
         assert card.get("kit") == declared_version(), card
         at = card.get("at")
         assert isinstance(at, int) and started - 5 <= at <= time.time() + 5, card
@@ -440,7 +442,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
 
     # The features: a's one, its step, round and codes, and the claim of its newest take, the one its order line carries.
     line = order.Order(_git(remote, "show", f"main:{order.ORDER}")).specs()[SPEC]
-    assert line[:3] == [loop.BOX, "stopped", CLAIM], line
+    assert line[:3] == [stops.BOX, "stopped", CLAIM], line
     a_features = _tables(a_card.get("features"))
     assert len(a_features) == 1, a_card
     entry = a_features[0]
@@ -527,7 +529,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         building.get("box"),
         building.get("step"),
         building.get("round"),
-    ) == ("working", loop.BOX, B_STEP, B_ROUND), building
+    ) == ("working", stops.BOX, B_STEP, B_ROUND), building
     assert rows[SPEC].get("state") == "needs you", rows[SPEC]
     # The ready lines (spec 196): both held ones, bare and freed, are "held" with the plug-in's reason and no box; the
     # unheld one is still "not started". Every row carries `held`, None but on a held line.
@@ -551,7 +553,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
     by_os = {str(_table(each.get("machine")).get("os")): each for each in boxes}
     assert sorted(by_os) == ["Arch Linux", "Fedora Linux"], boxes
     for each in boxes:
-        assert each.get("box") == loop.BOX and each.get("silent") is False, each
+        assert each.get("box") == stops.BOX and each.get("silent") is False, each
         assert each.get("kit") == declared_version(), each
     assert seat(by_os["Arch Linux"]).get("paused") == "quota", by_os["Arch Linux"]
     assert seat(by_os["Fedora Linux"]).get("paused") is None, by_os["Fedora Linux"]
@@ -580,12 +582,12 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
     text = shown_out.out
     assert text.startswith(f"{b.name}/{SPEC}  needs you"), shown_out
     for words in (
-        f"on {loop.BOX}",
+        f"on {stops.BOX}",
         f"step building round {ROUND}",
         "stopped blocked",
         "card ",
         "s old",
-        f"log: on {loop.BOX}, rudnik logs {b.name}/{SPEC}",
+        f"log: on {stops.BOX}, rudnik logs {b.name}/{SPEC}",
     ):
         assert words in text, (words, shown_out)
     for words in (STOP_WHY, "kit-stop-words"):
@@ -617,7 +619,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
     shown_out = capsys.readouterr()
     said = shown_out.out + shown_out.err
     assert f"this box holds no {a.name}/{BUILDING}" in said, shown_out
-    assert f"held on {loop.BOX}" in said, shown_out
+    assert f"held on {stops.BOX}" in said, shown_out
 
     # Bounded growth: the two verbs stay small; the board's module and its page together grow by 12 lines at most (spec 196),
     # and by 55 more for the board's retry and stop and the token they carry (spec 228), by 70 more for the answer to
@@ -626,13 +628,22 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
     # and by 4 more for a paused box on its card (spec 260), and by 20 more for the owner's looks, whose own module
     # looks.py holds 90 lines at most (spec 269), and by 10 more for a project's hold and its lifting (spec 278), and by
     # 10 more for a feature's page from its ledger (spec 282), and by 10 more for the tools a box runs (spec 290), and by
-    # 20 more for the looks judge's shots, whose module shots.py holds 45 lines at most (spec 292).
+    # 20 more for the looks judge's shots, whose module shots.py holds 45 lines at most (spec 292), and by 10 more for
+    # the names config.toml lets the board answer to (spec 313), and by 13 more for the service worker and a phone's
+    # push subscription, whose module push.py holds 45 lines at most (spec 322), and by 15 more for a box's newest
+    # landing on its card, which `rudnik health`'s module health.py reads in 95 lines at most (spec 330). logs.py grows
+    # to 80 lines for the lines its holder ships, and ship.py, which ships them, holds 80 at most (spec 332). By 8 more
+    # for the page's VAPID key and its phone alerts button, whose Web Push module webpush.py holds 200 at most (spec 364).
     board_pkg = ROOT / "plugins" / "board" / "rudnik_board"
     for module, most in (
         ("show.py", 69),
-        ("logs.py", 69),
+        ("logs.py", 80),
         ("looks.py", 90),
         ("shots.py", 45),
+        ("push.py", 45),
+        ("health.py", 95),
+        ("ship.py", 80),
+        ("webpush.py", 200),
     ):
         size = (board_pkg / module).read_bytes().count(b"\n")
         assert size <= most, (module, size)
@@ -648,10 +659,8 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         (board_pkg / each).read_bytes().count(b"\n")
         for each in ("__init__.py", "page.html")
     ]
-    assert (
-        sum(sizes)
-        <= 319 + 69 + 12 + 55 + 70 + 20 + 20 + 20 + 4 + 20 + 10 + 10 + 10 + 20
-    ), sizes
+    most = 319 + 69 + 12 + 55 + 70 + 20 + 20 + 20 + 4 + 20 + 10 + 10 + 10 + 20 + 10
+    assert sum(sizes) <= most + 13 + 15 + 8, sizes
 
     # The page: `rudnik board --port N` in a thread, on the loopback address. GET / is the HTML page; GET /board.json the
     # snapshot with an ETag, and 304 when asked again with it; any other method is 405.
@@ -761,12 +770,12 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         assert code == 403, (code, said)
         code, said = act("retry", token, name="")
         assert code == 400, (code, said)
-        assert line_now()[:3] == [loop.BOX, "stopped", CLAIM], line_now()
+        assert line_now()[:3] == [stops.BOX, "stopped", CLAIM], line_now()
         # The retry with the token: the same lift `rudnik retry` makes, the line building again under its claim, and the
         # next /board.json read afresh, the row working and offering stop.
         code, said = act("retry", token)
         assert code == 200, (code, said)
-        assert line_now()[:3] == [loop.BOX, "building", CLAIM], line_now()
+        assert line_now()[:3] == [stops.BOX, "building", CLAIM], line_now()
         lifted = feature.Feature(a.name, SPEC).status
         assert "stopped" not in lifted and lifted.get("step") == "building", lifted
         row = spec_row()
@@ -776,7 +785,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         assert code == 409 and b"is not stopped" in said, (code, said)
         code, said = act("stop", token)
         assert code == 200, (code, said)
-        assert line_now()[:3] == [loop.BOX, "stopped", CLAIM], line_now()
+        assert line_now()[:3] == [stops.BOX, "stopped", CLAIM], line_now()
 
         # The planner's question (spec 240): another clone commits a line with the question plan.py writes under it, two
         # spaces trailing the box line.
@@ -896,7 +905,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         )
         assert code == 200, (code, said)
         assert line_of(BUILDING) == [
-            loop.BOX,
+            stops.BOX,
             "noted",
             B_CLAIM,
             "keep",
@@ -911,7 +920,7 @@ def test_every_box_keeps_a_card_and_the_board_shows_the_plan_boxes_and_seats(
         assert code == 200, (code, said)
         assert line_of(FREE_READY) == ["withdrawn"], line_of(FREE_READY)
         subject = _git(remote, "log", "-1", "--format=%s", "main")
-        assert subject == f"{FREE_READY} withdrawn on {loop.BOX}: not wanted", subject
+        assert subject == f"{FREE_READY} withdrawn on {stops.BOX}: not wanted", subject
         assert FREE_READY not in rows_now(), rows_now()
         # A landed spec with two open **you:** boxes, the second over two lines, comes from another clone (spec 269).
 
@@ -1139,6 +1148,107 @@ def test_the_page_holds_a_project_with_a_why_no_white_space_makes_printable(
     assert head == "hold release now", head
 
 
+def test_the_board_answers_a_name_config_toml_lists_and_no_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Spec 313: `tailscale serve` hands the board a request named for the box's tailnet name. A name under `[board] names`
+    # in config.toml is answered as 127.0.0.1 is, page and token actions alike; any other name is still refused. The
+    # listed name is a reserved .test one: the privacy check refuses a literal tailnet name in the repository.
+    tmp = tmp_path.resolve()
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    remote = kit.remote(
+        tmp, {"justfile": "check:\n    true\n", ".rudnik.toml": 'check = "true"\n'}
+    )
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux"}, monkeypatch)
+    port = _free_port()
+    with home.use():
+        mine = conf.mine_path()
+        kept = mine.read_text(encoding="utf-8")
+        conf.write_atomic(mine, f'{kept}\n[board]\nnames = ["box.tail.test"]\n')
+        server = threading.Thread(
+            target=cli.main, args=(["board", "--port", str(port)],), daemon=True
+        )
+        server.start()
+        _serving(port, server)
+        token = (home.state() / "board" / "token").read_text(encoding="utf-8").strip()
+        listed, other = {"Host": "box.tail.test"}, {"Host": f"board.example:{port}"}
+        code, _, page = _ask(port, "GET", "/", listed)
+        assert code == 200 and token.encode() in page, (code, page[:200])
+        code, _, said = _ask(port, "GET", "/", other)
+        assert code == 403, (code, said)
+        sent = {"Content-Type": "application/json", "X-Rudnik-Token": token}
+        wanted = json.dumps({"spec": home.name, "words": "release now"}).encode("utf-8")
+        code, _, said = _ask(port, "POST", "/hold", sent | other, wanted)
+        assert code == 403, (code, said)
+        code, _, said = _ask(port, "POST", "/hold", sent | listed, wanted)
+    assert code == 200, (code, said)
+    head = _git(remote, "show", f"main:{order.ORDER}").splitlines()[0]
+    assert head == "hold release now", head
+
+
+def test_the_board_serves_its_service_worker_and_keeps_a_phones_push_subscription(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Spec 322: the page registers /sw.js, which shows a push as a notification; a tokened POST /push/subscribe keeps
+    # the browser's subscription in the state folder's board/push.json, one per endpoint, and refuses what is not one.
+    tmp = tmp_path.resolve()
+    site = tmp / "site"
+    site.mkdir()
+    assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
+    remote = kit.remote(
+        tmp, {"justfile": "check:\n    true\n", ".rudnik.toml": 'check = "true"\n'}
+    )
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux"}, monkeypatch)
+    port = _free_port()
+    phone = {
+        "endpoint": "https://push.example/send/one",
+        "keys": {"p256dh": "BPk", "auth": "au"},
+    }
+    other = {
+        "endpoint": "https://push.example/send/two",
+        "keys": {"p256dh": "BQk", "auth": "av"},
+    }
+    renewed = phone | {"keys": {"p256dh": "BRk", "auth": "aw"}}
+    with home.use():
+        server = threading.Thread(
+            target=cli.main, args=(["board", "--port", str(port)],), daemon=True
+        )
+        server.start()
+        _serving(port, server)
+        token = (home.state() / "board" / "token").read_text(encoding="utf-8").strip()
+        code, _, page = _ask(port, "GET", "/")
+        assert code == 200 and b'serviceWorker.register("/sw.js")' in page, code
+        code, headers, worker = _ask(port, "GET", "/sw.js")
+        assert code == 200, (code, worker)
+        assert headers.get("content-type") == "text/javascript", headers
+        assert b'addEventListener("push"' in worker and b"showNotification" in worker
+        assert b'addEventListener("notificationclick"' in worker, worker
+        sent = {"Content-Type": "application/json", "X-Rudnik-Token": token}
+        kept = home.state() / "board" / "push.json"
+        code, _, said = _ask(
+            port, "POST", "/push/subscribe", body=json.dumps(phone).encode()
+        )
+        assert code == 403 and not kept.exists(), (code, said)
+        for bad in (
+            phone | {"endpoint": "http://push.example/send/one"},
+            phone | {"keys": {"p256dh": "BPk"}},
+            {"spec": home.name},
+        ):
+            code, _, said = _ask(
+                port, "POST", "/push/subscribe", sent, json.dumps(bad).encode()
+            )
+            assert code == 400 and not kept.exists(), (bad, code, said)
+        for each in (phone, other, renewed):
+            code, _, said = _ask(
+                port, "POST", "/push/subscribe", sent, json.dumps(each).encode()
+            )
+            assert (code, said) == (200, b"subscribed\n"), (code, said)
+    assert json.loads(kept.read_bytes()) == [other, renewed]
+    assert kept.stat().st_mode & 0o777 == 0o600, oct(kept.stat().st_mode)
+
+
 def test_a_box_never_takes_back_its_own_pause_from_its_own_card(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1183,14 +1293,16 @@ def test_logs_follow_keeps_a_character_split_across_reads_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # `rudnik logs -f` on the box that holds the feature: its step log ends mid-character, the child appends the rest
-    # between two reads, and the character prints whole, not as replacement marks (spec 165).
+    # between two reads, and the character prints whole, not as replacement marks (spec 165). The walk stands in for the
+    # follow's own pause alone: a thread an earlier walk left in this worker, sleeping meanwhile, sleeps for real, and
+    # neither takes the child's bytes nor the owner's interrupt from the follow (spec 352).
     tmp = tmp_path.resolve()
     site = tmp / "site"
     site.mkdir()
     assert kit.plugin("board", site, monkeypatch) == "rudnik_board"
-    the_order = f"next 9\n{BUILDING} {loop.BOX} building {B_CLAIM}\n"
+    the_order = f"next 9\n{BUILDING} {stops.BOX} building {B_CLAIM}\n"
     remote = kit.remote(tmp, {"justfile": "check:\n    true\n", order.ORDER: the_order})
-    home = _Home(tmp, "a", remote, {"os": "Arch Linux", "box": loop.BOX}, monkeypatch)
+    home = _Home(tmp, "a", remote, {"os": "Arch Linux", "box": stops.BOX}, monkeypatch)
     rest = [b"\x82\xac after\n"]
 
     def appended(_: float) -> None:
@@ -1204,8 +1316,23 @@ def test_logs_follow_keeps_a_character_split_across_reads_whole(
         sha = project.git(home.name, "rev-parse", "origin/main").stdout.strip()
         step_log = feature.start(home.name, BUILDING, sha, B_CLAIM).work / loop.STEP_LOG
         _ = step_log.write_bytes(b"before\nsplit \xe2")
-        monkeypatch.setattr(time, "sleep", appended)
+        # The follow's own `time`, its sleep the stand-in; time.sleep itself is every thread's (spec 352).
+        logs = importlib.import_module("rudnik_board.logs")
+        monkeypatch.setattr(logs, "time", types.SimpleNamespace(sleep=appended))
+        slept: list[int] = []
+
+        def sleeps() -> None:
+            for n in range(3):
+                time.sleep(0.01)
+                slept.append(n)
+
+        left = threading.Thread(target=sleeps, daemon=True)
+        left.start()
         _ = capsys.readouterr()
         assert cli.main(["logs", "-f", BUILDING]) == 0
+        left.join(5)
+    assert slept == [0, 1, 2], (
+        "a thread beside the follow lost its sleep to the walk's stand-in"
+    )
     shown_out = capsys.readouterr()
     assert shown_out.out == "before\nsplit € after\n", shown_out

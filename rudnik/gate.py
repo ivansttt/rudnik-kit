@@ -16,7 +16,6 @@ from pathlib import Path
 
 from rudnik import build, cli, conf, detect, feature, project, review, sandbox
 
-GIT_SECONDS = 120
 TAIL_LINES = 40
 LOG = "gate.log"
 WAITING = ("wait - killed ", "wait - out-of-time ")  # a runner passes them on
@@ -25,13 +24,6 @@ CONFLICT = (
     "red Main moved and your branch no longer merges: merge host/main, resolve the conflict"
     " with one targeted change, run the tests, commit."
 )
-# Who writes the merge commit: the kit, whatever the host's git config says.
-MERGE_IDENTITY = {
-    "GIT_AUTHOR_NAME": "rudnik",
-    "GIT_AUTHOR_EMAIL": "rudnik@localhost",
-    "GIT_COMMITTER_NAME": "rudnik",
-    "GIT_COMMITTER_EMAIL": "rudnik@localhost",
-}
 
 Record = dict[str, object]
 # Spec 201: a red check names its units in FAILED, each with no whitespace and no control character.
@@ -99,21 +91,23 @@ def _fetch_main(f: feature.Feature) -> str:
 def _head(f: feature.Feature) -> str:
     branch = f"refs/heads/{f.spec}^{{commit}}"
     return _checked(
-        "rev-parse the branch", _git(f.repo, "rev-parse", "--verify", branch)
+        "rev-parse the branch", project.run(f.repo, "rev-parse", "--verify", branch)
     )
 
 
 def _merge(f: feature.Feature, main: str, head: str) -> str | None:
     """The merge of main and head as a commit on no branch, made in the object store alone; None on a conflict."""
-    tree = _git(f.repo, "merge-tree", "--write-tree", "--no-messages", main, head)
+    tree = project.run(
+        f.repo, "merge-tree", "--write-tree", "--no-messages", main, head
+    )
     if tree.returncode == 1:
         return None
     oid = _checked("merge-tree", tree).split("\n", 1)[0]
     message = f"rudnik gate: {f.spec} merged with main"
-    made = _git(
+    made = project.run(
         f.repo,
         *("commit-tree", oid, "-p", main, "-p", head, "-m", message),
-        identity=True,
+        env=project.IDENTITY,
     )
     return _checked("commit-tree", made)
 
@@ -127,10 +121,12 @@ def check(
     only: Sequence[str] = (),
     command: str | None = None,
     keep: str = "",
+    tools: Path | None = None,
 ) -> str:
     """The gate's line on commit of repo, cloned into folder/tree and set up into folder/deps, as the gate does; command,
     when given, runs in place of the project's check (spec 287), in the same sandbox; keep, when given, names a folder
-    of the tree whose files the run made are copied to folder/keep before the tree goes (spec 291)."""
+    of the tree whose files the run made are copied to folder/keep before the tree goes (spec 291); tools, when given, is
+    mounted read-only in the check's sandbox (spec 309)."""
     state = conf.state_dir().resolve()
     home, tree = state / project_name, folder / "tree"
     if home.parent != state or not folder.resolve().is_relative_to(home):
@@ -142,8 +138,12 @@ def check(
         return f"cannot {', '.join(linked)} is a link, not inside {home}"
     if keep and (Path(keep).name != keep or keep in (".", "..")):
         return f"cannot keep {keep!r} is not one folder name"
+    if tools is not None and conf.load().get("sandbox") == "none":
+        return 'cannot tools are mounted only in a container, and sandbox = "none" runs none'
     try:
-        return _set_up_and_check(project_name, repo, base, commit, *at, only, command)
+        return _set_up_and_check(
+            project_name, repo, base, commit, *at, only, command, tools
+        )
     finally:
         if keep:
             _kept(tree / keep, folder / keep)
@@ -227,25 +227,16 @@ def _run_by(
     return line
 
 
-def _clone(repo: Path, commit: str, tree: Path) -> None:
-    """A clone of repo at commit that owns its objects: no hard link, no alternates."""
+def clone(repo: Path, commit: str, tree: Path) -> None:
+    """tree, emptied, a clone of repo at commit that owns its objects: no hard link, no alternates (spec 357)."""
+    _remove(tree)
+    own = ("--no-local", "--no-hardlinks", "--no-checkout", str(repo), str(tree))
+    _ = _checked("clone", project.run(None, "clone", "-q", *own))
+    fetched = project.run(tree, "fetch", "-q", "--no-tags", "origin", commit)
+    _ = _checked("fetch the merge", fetched)
     _ = _checked(
-        "clone",
-        _git(
-            None,
-            "clone",
-            "-q",
-            "--no-local",
-            "--no-hardlinks",
-            "--no-checkout",
-            str(repo),
-            str(tree),
-        ),
+        "checkout the merge", project.run(tree, "checkout", "-q", "--detach", commit)
     )
-    _ = _checked(
-        "fetch the merge", _git(tree, "fetch", "-q", "--no-tags", "origin", commit)
-    )
-    _ = _checked("checkout the merge", _git(tree, "checkout", "-q", "--detach", commit))
 
 
 def _set_up_and_check(
@@ -259,11 +250,11 @@ def _set_up_and_check(
     log: Path,
     only: Sequence[str] = (),
     command: str | None = None,
+    tools: Path | None = None,
 ) -> str:
     """Clone repo at commit into tree, set it up into deps with the network, then run the check in it with none."""
     try:
-        _remove(tree)
-        _clone(repo, commit, tree)
+        clone(repo, commit, tree)
         _remove(tree / FAILED)  # one the commit carries names no unit
         failed = build.install(project_name, tree, deps, setup_log)
         if failed is not None:
@@ -271,7 +262,7 @@ def _set_up_and_check(
         env = {"RUDNIK_BASE": base, "RUDNIK_CHANGED": changed(repo, base, commit)}
         env |= {"RUDNIK_FAILED": FAILED}
         env |= {"RUDNIK_ONLY": " ".join(only)} if only else {}
-        minutes = _minutes()
+        minutes = conf.limit("gate", "minutes", default=detect.GATE_MINUTES)
         start = log.stat().st_size if log.exists() else 0
         code = sandbox.run(
             ["sh", "-c", command or str(project.settings(project_name)["check"])],
@@ -282,6 +273,7 @@ def _set_up_and_check(
             env=env,
             deps=deps,
             project=project_name,
+            tools=tools,
         )
     except sandbox.Cannot as err:
         return f"cannot {cli.one_line(str(err))}"
@@ -301,7 +293,7 @@ def changed(repo: Path, main: str, merge: str) -> str:
     variable cannot carry a byte that is not UTF-8, every line stays one ASCII line, and the same
     merge gives the same RUDNIK_CHANGED on every host.
     """
-    listed = _git(
+    listed = project.run(
         repo,
         *("-c", "core.quotePath=true", "diff", "--name-only", "--no-renames"),
         *(main, merge),
@@ -318,21 +310,6 @@ def red(log: Path, start: int, code: int) -> str:
     if not text:
         return f"red the check exited {code} with no output"
     return "red " + "\n".join(text.splitlines()[-TAIL_LINES:])
-
-
-def _minutes() -> float:
-    limits = conf.load().get("limits")
-    table = limits.get("gate") if conf.is_table(limits) else None
-    minutes = (
-        table.get("minutes", detect.GATE_MINUTES)
-        if conf.is_table(table)
-        else detect.GATE_MINUTES
-    )
-    if not isinstance(minutes, int | float) or minutes <= 0:
-        raise cli.Refused(
-            f"{conf.mine_path()}: limits.gate.minutes is not a positive number"
-        )
-    return float(minutes)
 
 
 def _kept(made: Path, to: Path) -> None:
@@ -363,22 +340,6 @@ def _remove(scratch: Path) -> None:
                 path.chmod(stat.S_IRWXU)
     scratch.chmod(stat.S_IRWXU)
     shutil.rmtree(scratch)
-
-
-def _git(
-    where: Path | None, *args: str, identity: bool = False
-) -> subprocess.CompletedProcess[str]:
-    """Git in where, a bare repository or a work tree, or anywhere when None."""
-    at = [] if where is None else ["-C", str(where)]
-    env = {**os.environ, **MERGE_IDENTITY} if identity else None
-    return subprocess.run(
-        ["git", *at, *args],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=GIT_SECONDS,
-    )
 
 
 def _checked(

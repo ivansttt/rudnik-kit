@@ -14,7 +14,8 @@ from rudnik import conf
 
 KIND = "url"
 NAME = "local"
-KEYS = ("url", "model")
+# `verifier` (spec 334): the model that confirms the seat's blocking findings before they block; the seat's own without it.
+KEYS = ("url", "model", "verifier")
 # The seat's vendor row, laid into the vendor table once [seats.local] names a url: no CLI, so no command; `hosts`
 # names the default endpoint's host, which no proxy ever reads. It reviews (`[roles] plan` may list it too), never builds.
 ROW: conf.Table = {

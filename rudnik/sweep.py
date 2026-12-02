@@ -36,7 +36,7 @@ class Cannot(Exception):
     """The container runtime could not start or end a container."""
 
 
-def _executable(runtime: str) -> str:
+def executable(runtime: str) -> str:
     """The runtime's path, found on the host's PATH: the client's own PATH may be the container's."""
     found = shutil.which(runtime)
     if found is None:
@@ -44,12 +44,12 @@ def _executable(runtime: str) -> str:
     return found
 
 
-def _ask(
+def ask(
     runtime: str, *args: str, within: float = QUERY_SECONDS
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            [_executable(runtime), *args],
+            [executable(runtime), *args],
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
@@ -62,7 +62,7 @@ def _ask(
 
 def _listed(runtime: str, name: str, within: float) -> bool:
     """Whether the runtime lists a container of this name, compared whole: its name filter matches a part."""
-    answer = _ask(
+    answer = ask(
         runtime,
         "ps",
         "--all",
@@ -77,7 +77,7 @@ def _listed(runtime: str, name: str, within: float) -> bool:
     return name in (line.strip() for line in answer.stdout.splitlines())
 
 
-def _end(runtime: str, name: str) -> None:
+def end_named(runtime: str, name: str) -> None:
     """rm --force until the runtime no longer lists name; every query and wait inside END_SECONDS.
 
     Podman's rm waits ten seconds of stop grace before it kills, the whole of END_SECONDS, so it is told none (--time 0);
@@ -87,18 +87,18 @@ def _end(runtime: str, name: str) -> None:
     )
     deadline = time.monotonic() + END_SECONDS
     while True:
-        _ = _ask(runtime, *removal, name, within=_left(deadline, runtime, name))
+        _ = ask(runtime, *removal, name, within=_left(deadline, runtime, name))
         if not _listed(runtime, name, _left(deadline, runtime, name)):
             return
         time.sleep(min(END_POLL_SECONDS, _left(deadline, runtime, name)))
 
 
-def _end_all(runtime: str, names: list[str]) -> None:
+def end_all(runtime: str, names: list[str]) -> None:
     """End every name, each tried even when one before it could not be ended."""
     failed: list[str] = []
     for name in names:
         try:
-            _end(runtime, name)
+            end_named(runtime, name)
         except Cannot as err:
             failed.append(str(err))
     if failed:
@@ -115,9 +115,9 @@ def _left(deadline: float, runtime: str, name: str) -> float:
     return left
 
 
-def _sweep(runtime: str) -> list[str]:
+def sweep_dead(runtime: str) -> list[str]:
     _kill_left_clients()
-    answer = _ask(
+    answer = ask(
         runtime,
         "ps",
         "--all",
@@ -129,7 +129,7 @@ def _sweep(runtime: str) -> list[str]:
     if answer.returncode != 0:
         raise Cannot(f"{runtime} ps failed: {answer.stderr.strip()}")
     dead: list[str] = []
-    for name, owner in _owners(runtime, answer.stdout):
+    for name, owner in owners(runtime, answer.stdout):
         judged = _judge(owner) if isinstance(owner, str) else None
         if judged is None:
             raise Cannot(
@@ -137,11 +137,11 @@ def _sweep(runtime: str) -> list[str]:
             )
         if not judged:
             dead.append(name)
-    _end_all(runtime, dead)
+    end_all(runtime, dead)
     return dead
 
 
-def _owners(runtime: str, listing: str) -> list[tuple[str, object]]:
+def owners(runtime: str, listing: str) -> list[tuple[str, object]]:
     """Each listed container's name and its owner label as the runtime holds it.
 
     An empty listing is no containers; any other listing that does not parse raises.
@@ -274,7 +274,7 @@ def _kill_and_watch(pid: int) -> None:
     raise Cannot(STILL_RUNS.format(pid, END_SECONDS))
 
 
-def _me() -> str:
+def me() -> str:
     """This process as an owner: <pid>-<start>."""
     pid = os.getpid()
     stat = _stat(pid)

@@ -30,7 +30,7 @@ for path in (HERE, ROOT):
 
 import kit
 
-from rudnik import cli, conf, loop, project
+from rudnik import children, cli, conf, project
 
 TICKS = "rudnik.ticks"
 CLAIM = "0a1b2c3d"
@@ -239,10 +239,10 @@ def test_a_posted_part_is_answered_once_and_leaves_no_refs(
     pid = int((folder / "child").read_text(encoding="utf-8").split()[0])
 
     def exited() -> bool:
-        state = loop.ps_listing().get(pid, ("", "", ""))[0]
-        return not state or state.startswith(loop.ZOMBIE)
+        state = children.ps_listing().get(pid, ("", "", ""))[0]
+        return not state or state.startswith(children.ZOMBIE)
 
-    _until("its child's exit", exited, lambda: loop.ps_listing().get(pid))
+    _until("its child's exit", exited, lambda: children.ps_listing().get(pid))
 
     assert parts.answers(name, posted) == {
         xs[0]: (True, "green"),

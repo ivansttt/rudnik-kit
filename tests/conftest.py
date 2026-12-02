@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 os.environ["RUDNIK_NO_ALERTS"] = "1"
+# Spec 318: no walk shows a token to Claude's usage endpoint.
+os.environ["RUDNIK_NO_CLAUDE_USAGE"] = "1"
 # Spec 202: a plug-in installed in this interpreter's site folders never answers a walk; a walk's own site folder does.
 os.environ["RUDNIK_PLUGINS_SKIP"] = os.pathsep.join(
     dict.fromkeys(

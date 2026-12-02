@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from rudnik import cli, loop, order, project
+from rudnik import cli, order, project, stops
 from rudnik.verbs.retry import named
 
 
@@ -28,7 +28,7 @@ def main(args: list[str]) -> int:
             files[path] = f"{text.rstrip()}\n\n## Sent back by hand\n\n{note}\n"
         return files
 
-    said = f"{spec} sent back on {loop.BOX}" + (f": {note}" if note else "")
+    said = f"{spec} sent back on {stops.BOX}" + (f": {note}" if note else "")
     try:
         _ = order.commit(project.main(name), make, said)
     except order.Lost:

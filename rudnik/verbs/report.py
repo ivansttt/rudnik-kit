@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from rudnik import cli, conf, feature, ledger, loop, project, vendors
+from rudnik import cli, conf, feature, ledger, project, stops, vendors
 from rudnik.verbs import doctor
 from rudnik.verbs.version import declared_version
 
@@ -109,9 +109,9 @@ ALLOWED = (
     *LIMITS,
     *CHECKS,
     *RESULTS,
-    *loop.WAITS,
+    *ledger.WAITS,
     *ledger.PAST_WAITS,
-    *loop.STOPS,
+    *ledger.STOPS,
     "cli",
     "key",
     "ready",
@@ -158,8 +158,8 @@ KINDS: dict[str, Callable[[object], str | None]] = {
     "login": _among("cli", "key"),
     "state": _among("ready", "needs"),
     "limit": _among(*LIMITS),
-    "wait": _among(*loop.WAITS, *ledger.PAST_WAITS),
-    "stop": _among(*loop.STOPS),
+    "wait": _among(*ledger.WAITS, *ledger.PAST_WAITS),
+    "stop": _among(*ledger.STOPS),
     "check": _among(*CHECKS),
     "result": _among(*RESULTS),
 }
@@ -249,10 +249,10 @@ def _limits() -> list[str]:
 
 
 def _moment(at: object) -> datetime | None:
-    if not isinstance(at, str) or loop.ISO_Z_SHAPE.fullmatch(at) is None:
+    if not isinstance(at, str) or stops.ISO_Z_SHAPE.fullmatch(at) is None:
         return None
     try:
-        return datetime.strptime(at, loop.ISO_Z).replace(tzinfo=UTC)
+        return datetime.strptime(at, stops.ISO_Z).replace(tzinfo=UTC)
     except ValueError:
         return None
 

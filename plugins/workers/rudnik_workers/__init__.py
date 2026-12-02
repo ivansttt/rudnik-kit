@@ -2,12 +2,10 @@
 
 import json
 import re
-import subprocess
 import time
 from pathlib import Path
-from subprocess import DEVNULL, STDOUT
 
-from rudnik import cli, conf, feature, gate, loop, project
+from rudnik import children, cli, conf, feature, gate, project, stops
 
 from . import seat as seat  # the `seat` verb (spec 106)
 
@@ -17,8 +15,7 @@ NAME = re.compile(r"\w[\w.-]*")
 IDENTITY = ("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost")
 MAIN_LOG = ("log", "-g", "--format=%H", "refs/remotes/origin/main")  # every move of it
 PAUSES_SECONDS = (1, 2, 4, 0)  # after the push and each of its three retries
-NO_PROCESS = (loop.ZOMBIE, "", "")
-_children_to_reap: list[subprocess.Popen[bytes]] = []
+NO_PROCESS = (children.ZOMBIE, "", "")
 
 
 def _git(name: str, *args: str) -> str:
@@ -46,7 +43,9 @@ def _said(name: str, ref: str) -> dict[str, object]:
 
 def _post(name: str, ref: str, said: dict[str, object]) -> bool:
     tree = _git(name, "hash-object", "-w", "-t", "tree", "/dev/null")
-    commit = _git(name, "commit-tree", tree, "-m", json.dumps({"box": loop.BOX} | said))
+    commit = _git(
+        name, "commit-tree", tree, "-m", json.dumps({"box": stops.BOX} | said)
+    )
     lease = f"--force-with-lease={ref}:"  # only where the remote has no such ref
     pushed = project.git(name, "push", "-q", "origin", f"{commit}:{ref}", lease)
     return pushed.returncode == 0
@@ -57,11 +56,11 @@ def _idle() -> bool:
     names = project.projects()
     if any("child" in f.status for name in names for f in feature.features(name)):
         return False
-    listing = loop.ps_listing()
+    listing = children.ps_listing()
     for record in conf.state_dir().glob("*/workers/child"):
         pid, _, lstart = record.read_text(encoding="utf-8").partition(" ")
         state, started, _ = listing.get(int(pid) if pid.isdigit() else 0, NO_PROCESS)
-        if not state.startswith(loop.ZOMBIE) and started == lstart:
+        if not state.startswith(children.ZOMBIE) and started == lstart:
             return False
         record.unlink(missing_ok=True)
     return True
@@ -69,7 +68,6 @@ def _idle() -> bool:
 
 def tick(name: str) -> None:
     """On an idle box, take the oldest free part on the remote and start its child."""
-    _children_to_reap[:] = [c for c in _children_to_reap if c.poll() is None]
     with conf.locked(conf.state_dir() / "workers"):  # idle, take, record: one box-wide
         _take(name)
 
@@ -86,12 +84,8 @@ def _take(name: str) -> None:
     folder = conf.state_dir() / name / "workers"
     (folder / x).mkdir(parents=True, exist_ok=True)
     argv = ["rudnik", "workers", "part", name, x]
-    with (folder / x / "child.log").open("ab") as log:
-        child = subprocess.Popen(
-            argv, stdin=DEVNULL, stdout=log, stderr=STDOUT, start_new_session=True
-        )
-    _children_to_reap.append(child)
-    started = loop.ps_listing().get(child.pid, NO_PROCESS)[1]
+    child = children.start(argv, folder / x, folder / x / "child.log")
+    started = children.ps_listing().get(child.pid, NO_PROCESS)[1]
     conf.write_atomic(folder / "child", f"{child.pid} {started}")
 
 

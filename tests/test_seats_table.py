@@ -5,6 +5,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -74,6 +75,27 @@ def test_every_shipped_vendor_has_its_command_models_login_and_words() -> None:
         assert login["make"], name
         for word in WORDS:
             re.compile(str(entry[word]))
+
+
+def test_the_kimi_seat_calls_the_kimi_code_plan_whose_usages_the_probe_reads() -> None:
+    # One key, one plan (spec 311): a Kimi Code key reaches neither api.moonshot.ai nor its models, and a Moonshot
+    # platform key has no usages, so the row's endpoint, its egress hosts and the probe name one host.
+    table = importlib.import_module("rudnik.vendors").load()
+    kimi = table["kimi"]
+    usages = importlib.import_module("rudnik.probe").READERS["kimi"]["url"]
+    host = urlsplit(usages).hostname
+    assert urlsplit(kimi["env"]["ANTHROPIC_BASE_URL"]).hostname == host, kimi["env"]
+    assert kimi["hosts"] == [host], kimi["hosts"]
+    assert kimi["metered"] is False and kimi["pinned"] is False, kimi
+    assert set(kimi["models"].values()) == {"kimi-for-coding"}, kimi["models"]
+    # The exception to spec 006's pinning is exactly two shipped tables, and the README names the key the row takes.
+    unpinned = {name for name, entry in table.items() if entry.get("pinned") is False}
+    assert unpinned == {"deepseek", "kimi"}, unpinned
+    make = kimi["login"]["make"]
+    assert make == "a Kimi Code API key from kimi.com/code", make
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    row = "| kimi | a Kimi Code API key from kimi.com/code (in `KIMI_API_KEY`) |"
+    assert row in readme, [line for line in readme if line.startswith("| kimi |")]
 
 
 def test_a_user_table_that_lacks_or_mistypes_keys_is_a_seat_that_names_them(

@@ -327,9 +327,16 @@ def test_every_command_the_readme_shows_is_one_the_kit_has(
         for entry in dev
         if isinstance(entry, str) and (match := PACKAGE.match(entry))
     }
-    tools = {"pytest", "pytest-xdist", "ruff", "rust-just"}
+    # Spec 365: Web Push needs cryptography, and tests load plug-ins from their folders without installing them, so the
+    # dev group has it; the gate runs the setup of main's .rudnik.toml, so that line installs it too.
+    tools = {"pytest", "pytest-xdist", "ruff", "rust-just", "cryptography"}
     assert tools <= named, (
         f"pyproject.toml's dependency-groups.dev lacks {sorted(tools - named)}: {dev}"
+    )
+    with (ROOT / ".rudnik.toml").open("rb") as f:
+        kit_toml = tomllib.load(f)
+    assert "cryptography" in str(kit_toml.get("setup", "")).split(), (
+        f".rudnik.toml's setup does not install cryptography: {kit_toml.get('setup')!r}"
     )
     # The owner commits the workflow by hand (a build branch's token cannot push .github/workflows/); once it is there,
     # its run: lines are the README's two.
@@ -480,7 +487,7 @@ def test_the_readme_names_what_add_pushes_and_what_runs_the_analysers() -> None:
 def test_the_readme_gets_the_analysers_on_ubuntu_and_fedora_too() -> None:
     """Spec 303: the analysers line gives, beside pacman's, the apt and dnf lines each verified on a fresh Ubuntu 24.04 and
     Fedora 43, and the release binaries gitleaks and osv-scanner come from there (Ubuntu's gitleaks 8.16 has no `dir`).
-    The line grows and none is added (README.md stays 152 lines), its Arch text is as it was, and neither new package line
+    The line grows and none is added (README.md stays 152 lines), its Arch text is as it was but for spec 310's dropped `semgrep`, and neither new package line
     is one of the prerequisites' sudo package commands, which the rehearsal holds to one a line."""
     lines = README.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 152, len(lines)
@@ -493,7 +500,7 @@ def test_the_readme_gets_the_analysers_on_ubuntu_and_fedora_too() -> None:
         " `--join`): `ruff`, `shellcheck`, `gitleaks` and `osv-scanner` by pacman, `pmd` 7 from its release zip"
         " (`pmd-dist-<version>-bin.zip` of github.com/pmd/pmd/releases unzipped, its `bin/pmd` linked into"
         " `~/.local/bin`, with `sudo pacman -S --needed --noconfirm jre-openjdk unzip curl`; the AUR's `pmd` fails to"
-        " build and its `pmd-bin` is PMD 6), `basedpyright` and `semgrep` by `uv tool install`."
+        " build and its `pmd-bin` is PMD 6), `basedpyright` by `uv tool install`."
     )
     assert analysers.startswith(arch + " "), ("the Arch text is unchanged", analysers)
     for named in (

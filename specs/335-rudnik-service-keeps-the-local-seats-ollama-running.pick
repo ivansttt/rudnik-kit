@@ -1,0 +1,17 @@
+records dc195f61eed56d749913e7debc13d9bce2f4dc52
+tests/test_add.py  its record names tests/grants/335-rudnik-service-keeps-the-local-seats-ollama-running.txt
+tests/test_demo.py  its record names tests/grants/335-rudnik-service-keeps-the-local-seats-ollama-running.txt
+tests/test_doctor.py  its record names tests/grants/335-rudnik-service-keeps-the-local-seats-ollama-running.txt
+tests/test_doctor_misses.py  its record names tests/grants/335-rudnik-service-keeps-the-local-seats-ollama-running.txt
+tests/test_lock.py  its record names tests/grants/335-rudnik-service-keeps-the-local-seats-ollama-running.txt
+tests/test_lock_freeze.py  its record names tests/grants/335-rudnik-service-keeps-the-local-seats-ollama-running.txt
+tests/test_module_budget.py  its record names rudnik/verbs/service.py
+tests/test_plugins_skipped.py  its record names rudnik/verbs/service.py
+tests/test_readme.py  its record names rudnik/verbs/service.py
+tests/test_rehearse.py  its record names rudnik/verbs/service.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/verbs/service.py
+tests/test_remove.py  its record names rudnik/verbs/service.py
+tests/test_sandbox.py  its record names rudnik/verbs/service.py
+tests/test_service.py  the spec names it
+tests/test_service_mac.py  its record names rudnik/verbs/service.py
+tests/test_workers_spread.py  its record names tests/grants/335-rudnik-service-keeps-the-local-seats-ollama-running.txt

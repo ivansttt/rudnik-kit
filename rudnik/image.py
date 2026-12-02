@@ -13,12 +13,13 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from rudnik import cli, conf, sandbox, seats
+from rudnik import cli, conf, mounts, sandbox, seats, sweep
 
-BASE = sandbox.DEFAULT_BASE
+BASE = mounts.DEFAULT_BASE
+# procps is `ps`, which the loop's child listing runs (rudnik/children.py), so the kit's own check passes here (spec 340).
 DISTRIBUTION = (
     "RUN apt-get update && apt-get install -y --no-install-recommends"
-    " git curl ca-certificates python3 python3-venv python3-pip just nodejs npm"
+    " git curl ca-certificates python3 python3-venv python3-pip just nodejs npm procps"
     " && rm -rf /var/lib/apt/lists/*"
 )
 # A project's Node (spec 276): the newest release of its major from nodejs.org, its sum checked, ahead of Debian's on PATH.
@@ -53,7 +54,7 @@ def tag(text: str) -> str:
 
 def for_project(name: str) -> None:
     """The project's own image, from its `from` and its Node (spec 276), built and recorded unless it has none."""
-    base, node = sandbox.base_of(name), sandbox.node_of(name)
+    base, node = mounts.base_of(name), mounts.node_of(name)
     if conf.load().get("sandbox") != "none" and (base is not None or node is not None):
         _ = ensure(base, name, node)
 
@@ -146,7 +147,7 @@ def identity(name: str, runtime: str = "") -> str:
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
-            timeout=sandbox.QUERY_SECONDS,
+            timeout=sweep.QUERY_SECONDS,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as err:

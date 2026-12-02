@@ -192,3 +192,67 @@ def test_a_spec_past_the_bounds_and_an_answer_off_its_shape_are_faults() -> None
     assert faults({**question, "options": ["disk"]}), "a question with one option"
     fifth = {**one(good)["specs"][0], "files": good}
     assert faults({"specs": [fifth]}), "a spec with a fifth key"
+
+
+def test_a_spec_names_a_file_an_open_spec_names_only_when_it_needs_that_spec() -> None:
+    plan = importlib.import_module("rudnik.plan")
+    order_mod = importlib.import_module("rudnik.order")
+
+    order = order_mod.Order(
+        ORDER + "006-lower-words ready\n007-colour-module ready\n008-words-help ready\n"
+    )
+    texts = {
+        "specs/006-lower-words.md": _text(
+            "lower-words", ["words.py", "tests/test_words.py"]
+        ),
+        "specs/007-colour-module.md": _text(
+            "colour-module", ["colour.py", "tests/test_colour.py"]
+        ),
+        "specs/008-words-help.md": _text(
+            "words-help", ["./words.py", "tests/test_help.py"]
+        ),
+        "specs/004-old.md": _text("old", ["old.py", "tests/test_old.py"]),
+    }
+    taken = plan.taken(texts.get, order)
+    assert taken == {
+        "words.py": {"006-lower-words"},
+        "./words.py": {"008-words-help"},
+        "tests/test_words.py": {"006-lower-words"},
+        "colour.py": {"007-colour-module"},
+        "tests/test_colour.py": {"007-colour-module"},
+        "tests/test_help.py": {"008-words-help"},
+    }, "each open spec's files, with its name; a landed spec holds none"
+
+    def faults(*specs: dict) -> list[str]:
+        return _faults(plan, {"specs": list(specs)}, order, taken)
+
+    files = ["words.py", "tests/test_words_colour.py"]
+    every = ["006-lower-words", "007-colour-module", "008-words-help"]
+    assert faults(_spec("a", "colour-wiring", every, files)) == []
+    unneeded = faults(_spec("a", "colour-wiring", every[1:], files))
+    assert (
+        unneeded and "words.py" in unneeded[0] and "006-lower-words" in unneeded[0]
+    ), unneeded
+    one_holder = faults(_spec("a", "colour-wiring", every[:2], files))
+    assert one_holder and "008-words-help" in one_holder[0], (
+        "a file two open specs name, spelt two ways, needs both of them"
+    )
+    shadow = _spec(
+        "006-lower-words", "lower-shadow", [], ["shadow.py", "tests/test_s.py"]
+    )
+    shadowed = faults(shadow, _spec("a", "colour-wiring", every, files))
+    assert any("words.py" in f and "006-lower-words" in f for f in shadowed), (
+        "a need that is an id of the answer is no need of the open spec of that name"
+    )
+    elsewhere = _spec(
+        "a", "colour-wiring", ["006-lower-words"], ["colour.py", "tests/test_x.py"]
+    )
+    assert faults(elsewhere), (
+        "needing one open spec frees only the files that spec names"
+    )
+    bare = _faults(
+        plan, {"specs": [_spec("a", "colour-wiring", every, files)]}, order, set(taken)
+    )
+    assert any("words.py" in f for f in bare), (
+        "a bare set of taken files knows no holder: a fault for every spec, as today"
+    )

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from rudnik import cli, feature, loop, order, project, stops
+from rudnik import cli, feature, order, project, stops
 from rudnik.feature import Feature, Status
 
 FINISHING = "finishing"
@@ -34,7 +34,7 @@ def main(args: list[str]) -> int:
             f"{spec} is not stopped: it is {status.get('step')} here, its line reads {_line(name, spec)}"
         )
     if not order.change(
-        project.main(name), stops.resume(spec, claim), f"{spec} retried on {loop.BOX}"
+        project.main(name), stops.resume(spec, claim), f"{spec} retried on {stops.BOX}"
     ):
         raise cli.Refused(
             f"{spec} no longer carries claim {claim}: its line reads {_line(name, spec)}"
@@ -71,7 +71,7 @@ def travel(
             raise order.Lost(f"{spec} is no longer {' '.join(held)}")
         hand(lines, held[2])
 
-    if not order.change(project.main(name), apply, f"{spec}: a hand from {loop.BOX}"):
+    if not order.change(project.main(name), apply, f"{spec}: a hand from {stops.BOX}"):
         raise cli.Refused(
             f"{spec} is no longer {' '.join(held)}: its line reads {_line(name, spec)}"
         )

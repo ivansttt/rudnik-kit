@@ -2,6 +2,8 @@
 
 import posixpath
 import re
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
@@ -127,7 +129,22 @@ def _path(path: str) -> str:
     return posixpath.normpath(path)
 
 
-def _bounds(planned: Planned, taken: set[str], others: set[str]) -> list[str]:
+# The files open specs name: each with the open specs naming it (plan.taken), or a bare set when none is known.
+Taken = Mapping[str, AbstractSet[str]] | AbstractSet[str]
+
+
+def _held(taken: Taken) -> dict[str, tuple[str, set[str]]]:
+    """Each spelling of a file open specs name, as one of them names it, with every open spec naming it."""
+    holders = taken if isinstance(taken, Mapping) else {p: set[str]() for p in taken}
+    held: dict[str, tuple[str, set[str]]] = {}
+    for p, who in sorted(holders.items()):
+        held.setdefault(_path(p), (p, set()))[1].update(who)
+    return held
+
+
+def _bounds(
+    planned: Planned, taken: Taken, others: set[str], ids: set[str]
+) -> list[str]:
     lines, sid, paths, tests = (
         planned.text.splitlines(),
         planned.id,
@@ -137,12 +154,17 @@ def _bounds(planned: Planned, taken: set[str], others: set[str]) -> list[str]:
     headings = spec.headings(planned.text)
     missing = [name for name in SECTIONS if name not in headings]
     faults = [f"spec {sid!r} has no ## {name}" for name in missing]
-    open_paths = {_path(p): p for p in sorted(taken)}
-    faults += [
-        f"spec {sid!r} names {p}, which an open spec names as {open_paths[_path(p)]}"
-        for p in paths
-        if _path(p) in open_paths
-    ]
+    # A spec that needs every open spec naming a file is taken only once they land (take._free), so it may name it.
+    # A need that is an id of this answer is that spec, never the open spec of the same name (named).
+    held, needed = _held(taken), set(planned.needs) - ids
+    for p in paths:
+        shown, who = held.get(_path(p), ("", set()))
+        missing = ", ".join(sorted(who - needed))
+        if shown and (not who or missing):
+            needs = f": it needs {missing} to name it" if missing else ""
+            faults.append(
+                f"spec {sid!r} names {p}, which an open spec names as {shown}{needs}"
+            )
     faults += [
         f"spec {sid!r} names {p}, which another spec of this answer names"
         for p in paths
@@ -194,18 +216,18 @@ def _parsed(items: object) -> tuple[list[Planned], set[str], list[str]]:
     return specs, _given_ids(listed), faults
 
 
-def _specs(items: object, order: Order, taken: set[str]) -> list[str]:
+def _specs(items: object, order: Order, taken: Taken) -> list[str]:
     specs, ids, faults = _parsed(items)
     faults += _references(specs, ids, order)
     for planned in specs:
         others = {
             _path(p) for s in specs if s is not planned for p in spec.files(s.text)
         }
-        faults += _bounds(planned, taken, others)
+        faults += _bounds(planned, taken, others, ids)
     return faults
 
 
-def check(answer: object, order: Order, taken: set[str]) -> list[str]:
+def check(answer: object, order: Order, taken: Taken) -> list[str]:
     """Every fault of the answer, one line each; [] when it is well formed. Changes nothing."""
     fields = _fields(answer)
     if fields is None:

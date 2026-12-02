@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from rudnik import sandbox
+from rudnik import sandbox, sweep
 
 # A podman on PATH: it records each call's arguments, and for `ps` prints the listing the test left beside it.
 FAKE_PODMAN = """#!{python}
@@ -27,7 +27,7 @@ UNREADABLE = ("{", "{}", "[1]")
 def test_an_empty_podman_listing_is_no_containers_and_any_other_unreadable_one_ends_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    owners = sandbox._owners  # pyright: ignore[reportPrivateUsage]
+    owners = sweep.owners
 
     # Read alone: an empty or blank listing is no containers; one that is not empty and not a list of objects raises.
     for listing in EMPTY:
@@ -56,11 +56,11 @@ def test_an_empty_podman_listing_is_no_containers_and_any_other_unreadable_one_e
             json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()
         ]
 
-    sweep = sandbox._sweep  # pyright: ignore[reportPrivateUsage]
+    dead = sweep.sweep_dead
     for listing in EMPTY:
         (home / "listing").write_text(listing, encoding="utf-8")
         before = len(asked())
-        assert sweep("podman") == [], repr(listing)
+        assert dead("podman") == [], repr(listing)
         said = [argv[0] for argv in asked()[before:]]
         assert said == ["ps"], said
 
@@ -69,6 +69,6 @@ def test_an_empty_podman_listing_is_no_containers_and_any_other_unreadable_one_e
         (home / "listing").write_text(listing, encoding="utf-8")
         before = len(asked())
         with pytest.raises(sandbox.Cannot, match="cannot read"):
-            _ = sweep("podman")
+            _ = dead("podman")
         said = [argv[0] for argv in asked()[before:]]
         assert said == ["ps"], said

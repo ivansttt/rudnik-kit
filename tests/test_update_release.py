@@ -4,7 +4,8 @@ would, `rudnik update` run in this process against a temp origin and a checkout 
 The running kit is v0.1.0: a stand-in `rudnik` dist-info whose direct_url.json names the checkout, and the checkout's own
 pyproject.toml as the version's source. A carried plug-in, `rudnik-extra`, was installed from plugins/extra inside the checkout.
 A stand-in `uv` records every call; its `uv venv` makes a stand-in `rudnik` whose `doctor` is green, red or cannot start, as
-the marker says. The stand-ins are helpers the next spec's test (tests/test_update_switch.py) imports: `Box` and `Stand`."""
+the marker says. The stand-ins are helpers the next spec's test (tests/test_update_switch.py) imports: `Box` and `Stand`.
+config.toml says sandbox = "none", so a release's own tests (spec 341) run on this machine."""
 
 import contextlib
 import json
@@ -70,17 +71,32 @@ if made is not None:
 """
 
 # The stand-in rudnik: its interpreter is stand/sh, a link to /bin/sh the "dead" marker takes away, so it cannot start.
-# Each run is a line of doctors ($0 and its arguments); green exits 0, red prints RED_LINE last and exits 1.
+# Each run is a line of doctors ($0 and its arguments); green exits 0, red prints RED_LINE last and exits 1, seats misses
+# only seat lines and exits 1 (spec 345).
 _RUDNIK = """#!{sh}
 printf '%s\\n' "$0 $*" >> {doctors}
 if [ "$(cat {marker})" = green ]; then
     echo 'doctor: kit-green'
     exit 0
 fi
+if [ "$(cat {marker})" = seats ]; then
+    echo 'MISS seat-claude: quota: weekly limit'
+    echo 'MISS families: every review seat is paused'
+    echo 'FAIL seat-claude: quota: weekly limit'
+    exit 1
+fi
 echo 'doctor: kit-checks'
 echo '{red}' >&2
 echo '{red}'
 exit 1
+"""
+
+# The stand-in systemctl (spec 316): each run is a line of stand/systemctl (its arguments); it exits 0. It keeps a switch in
+# a walk from restarting a board the host runs. `show` (spec 342) prints stand/restarts, else 0, and is not a line.
+_SYSTEMCTL = """#!/bin/sh
+if [ "$2" = show ]; then cat {restarts} 2>/dev/null || echo 0; exit 0; fi
+printf '%s\\n' "$*" >> {runs}
+exit 0
 """
 
 
@@ -94,7 +110,8 @@ sys.stdin.read()
 
 
 class Stand:
-    """The stand-ins under tmp/stand: `uv` in tmp/bin (first on the kit home's PATH) and the `rudnik` it makes."""
+    """The stand-ins under tmp/stand: `uv` and `systemctl` in tmp/bin (first on the kit home's PATH) and the `rudnik` uv
+    makes."""
 
     def __init__(self, tmp: Path) -> None:
         self.folder: Path = (Path(tmp) / "stand").resolve()
@@ -116,11 +133,21 @@ class Stand:
             _UV.format(python=sys.executable, stand=str(self.folder)), encoding="utf-8"
         )
         uv.chmod(0o755)
+        systemctl = uv.parent / "systemctl"
+        _ = systemctl.write_text(
+            _SYSTEMCTL.format(
+                runs=shlex.quote(str(self.folder / "systemctl")),
+                restarts=shlex.quote(str(self.folder / "restarts")),
+            ),
+            encoding="utf-8",
+        )
+        systemctl.chmod(0o755)
         self.doctor("green")
 
     def doctor(self, verdict: str) -> None:
-        """Every stand-in rudnik's doctor from now on: "green" exits 0, "red" exits 1, "dead" cannot start."""
-        assert verdict in ("green", "red", "dead"), verdict
+        """Every stand-in rudnik's doctor from now on: "green" exits 0, "red" exits 1, "seats" misses only seats, "dead"
+        cannot start."""
+        assert verdict in ("green", "red", "seats", "dead"), verdict
         _ = self.marker.write_text(verdict, encoding="utf-8")
         if verdict == "dead":
             self.sh.unlink(missing_ok=True)
@@ -139,6 +166,11 @@ class Stand:
         return [
             json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()
         ]
+
+    def systemctl_runs(self) -> list[str]:
+        """Each run of the stand-in systemctl: its arguments, one line."""
+        runs = self.folder / "systemctl"
+        return runs.read_text(encoding="utf-8").splitlines() if runs.exists() else []
 
     def doctor_runs(self) -> list[str]:
         """Each run of a stand-in rudnik: its path and arguments, one line."""
@@ -163,7 +195,8 @@ class Box:
     """A box whose running kit was installed from a checkout of a temp origin.
 
     The origin's main and the checkout stand at v0.1.0; the origin also has v0.0.9 (below it) and v0.2.0, and the checkout a
-    local-only v0.3.0. Every tag's tree holds pyproject.toml (rudnik, its version) and plugins/extra/pyproject.toml. tmp/site
+    local-only v0.3.0. Every tag's tree holds pyproject.toml (rudnik, its version), plugins/extra/pyproject.toml and a
+    .rudnik.toml whose check (spec 341) passes in that tag's tree alone, unless release() is given other settings. tmp/site
     holds a `rudnik` dist-info naming the checkout, `rudnik-extra`'s naming the checkout's plugins/extra, and the update
     plug-in's. use() is the kit home as the process's environment."""
 
@@ -171,6 +204,9 @@ class Box:
         self.tmp: Path = Path(tmp).resolve()
         self.monkeypatch: pytest.MonkeyPatch = monkeypatch
         self.env: dict[str, str] = kit.home(self.tmp)
+        config = Path(self.env["RUDNIK_CONFIG"])
+        config.mkdir()
+        _ = (config / "config.toml").write_text('sandbox = "none"\n', encoding="utf-8")
         self.stand: Stand = Stand(self.tmp)
         self.origin: Path = kit.remote(self.tmp, {})
         self.work: Path = kit.clone(self.origin, self.tmp / "work", self.env)
@@ -223,10 +259,17 @@ class Box:
         assert done.returncode == 0, (args, done.stderr)
         return done.stdout.strip()
 
-    def release(self, tag: str) -> None:
-        """A commit of tag's tree on the work clone, tagged and the tag pushed to origin."""
+    def release(self, tag: str, settings: str | None = None) -> None:
+        """A commit of tag's tree on the work clone, tagged and the tag pushed to origin; its .rudnik.toml is settings, by
+        default a check that passes where pyproject.toml is tag's."""
+        version = f'version = "{tag[1:]}"'
         _ = (self.work / "pyproject.toml").write_text(
-            f'[project]\nname = "rudnik"\nversion = "{tag[1:]}"\n', encoding="utf-8"
+            f'[project]\nname = "rudnik"\n{version}\n', encoding="utf-8"
+        )
+        check = f"grep -qx {shlex.quote(version)} pyproject.toml"
+        _ = (self.work / ".rudnik.toml").write_text(
+            f"check = {json.dumps(check)}\n" if settings is None else settings,
+            encoding="utf-8",
         )
         extra = self.work / EXTRA / "pyproject.toml"
         extra.parent.mkdir(parents=True, exist_ok=True)
@@ -344,15 +387,25 @@ def test_by_hand_a_pass_proves_the_newest_origin_release(
     assert stand.uv_calls()[calls:] == [] and stand.doctor_runs()[runs:] == []
     passed("waiting", "v0.2.0", 3)
 
-    # A newer origin tag whose proof is red is rejected with the doctor's last line, and never proved again.
+    # A newer origin tag whose doctor misses only seats is not yet, and is proved again at the next pass (spec 345).
     box.release("v0.2.1")
+    stand.doctor("seats")
+    code, said = box.update(capsys)
+    assert code == 0, said
+    assert (
+        "update: v0.2.1 not yet: its doctor misses only seats: FAIL seat-claude" in said
+    ), said
+    assert "v0.2.1" not in box.rejected(), box.rejected()
+    passed("not-yet", "v0.2.1", 4)
+
+    # A newer origin tag whose proof is red is rejected with the doctor's last line, and never proved again.
     stand.doctor("red")
     code, said = box.update(capsys)
     assert code == 0, said
     assert f"update: v0.2.1 rejected: {RED_LINE}" in said, said
     assert "v0.2.1" in box.rejected() and "v0.2.0" not in box.rejected()
     assert not (box.updates / "v0.2.1" / "proved").exists()
-    passed("rejected", "v0.2.1", 4)
+    passed("rejected", "v0.2.1", 5)
 
     stand.doctor("green")
     calls, runs = len(stand.uv_calls()), len(stand.doctor_runs())
@@ -361,7 +414,7 @@ def test_by_hand_a_pass_proves_the_newest_origin_release(
     assert PROVED.format(tag="v0.2.0") in said, said
     assert stand.uv_calls()[calls:] == [] and stand.doctor_runs()[runs:] == []
     assert not (box.updates / "v0.2.1" / "proved").exists()
-    passed("waiting", "v0.2.0", 5)
+    passed("waiting", "v0.2.0", 6)
 
     # While another process holds the lock, the pass does not run: no uv, no line.
     holder = subprocess.Popen(
@@ -386,7 +439,7 @@ def test_by_hand_a_pass_proves_the_newest_origin_release(
     assert code == 2, said
     assert LOCKED in said, said
     assert stand.uv_calls()[calls:] == []
-    assert len(box.log()) == 5, box.log()
+    assert len(box.log()) == 6, box.log()
 
     # No pass ever installed anything, nor touched an older tag or one only the checkout has.
     assert not any("tool" in call["argv"] for call in stand.uv_calls()), (

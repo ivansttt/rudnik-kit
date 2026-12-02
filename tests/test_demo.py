@@ -171,7 +171,7 @@ def test_demo_makes_a_project_whose_check_is_green_and_whose_plan_has_one_line(
     )
     bin_dir = _no_pytest_python(tmp_path)
     monkeypatch.setattr(sandbox, "VENV_FIRST", ":")
-    real_spawn = sandbox._spawn  # pyright: ignore[reportPrivateUsage]
+    real_spawn = sandbox.spawn
     spawned: list[list[str]] = []
 
     def spawn(
@@ -184,7 +184,7 @@ def test_demo_makes_a_project_whose_check_is_green_and_whose_plan_has_one_line(
         spawned.append(line)
         return real_spawn(line, cwd, {**env, "PATH": str(bin_dir)}, timeout, log)
 
-    monkeypatch.setattr(sandbox, "_spawn", spawn)
+    monkeypatch.setattr(sandbox, "spawn", spawn)
     gate = importlib.import_module("rudnik.gate")
     line, record = gate.run(f)
     log = Path(f.work) / gate.LOG

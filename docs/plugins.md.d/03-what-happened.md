@@ -12,8 +12,8 @@
   | `call` | `role`, `seat`, `model`, `family`, `state` (the call's end state), `seconds` |
   | `gate` | `verdict` (first word of the gate's line, e.g. `green`), `seconds` |
   | `review` | `verdict`, `blocking`, `model`, `family` |
-  | `wait` | `code` (in `loop.WAITS`), `why`, `until` (epoch seconds, or null) |
-  | `stop` | `code` (in `loop.STOPS`), `why`, `round` |
+  | `wait` | `code` (in `ledger.WAITS`), `why`, `until` (epoch seconds, or null) |
+  | `stop` | `code` (in `ledger.STOPS`), `why`, `round` |
   | `landed` | `commit`, `claim`, `rounds`, `authors`, `reviewer`, `waited` |
   | `cut` | `specs`, `question` |
 

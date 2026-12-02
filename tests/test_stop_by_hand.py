@@ -40,7 +40,7 @@ from test_unfinished_stops import (  # pyright: ignore[reportImplicitRelativeImp
     _ledger_back,  # pyright: ignore[reportPrivateUsage]
 )
 
-from rudnik import cli, conf, loop, order
+from rudnik import children, cli, conf, order
 from rudnik.feature import Status
 
 WHY = "wrong idea"
@@ -108,7 +108,7 @@ def _stepping(box: _Walk, spec: str) -> list[int]:
     tail = f" step {box.name} {spec}"
     return [
         pid
-        for pid, (state, _, command) in loop.ps_listing().items()
+        for pid, (state, _, command) in children.ps_listing().items()
         if command.endswith(tail) and not state.startswith("Z")
     ]
 
@@ -294,7 +294,7 @@ def test_stop_by_hand_ends_the_child_when_publishing_fails_or_adoption_is_late(
         assert code == 0, said
         assert _ended(*running[late]), (running[late], _stepping(box, late))
         assert _stepping(box, late) == []
-        loop._adopt(f, dict(record), pid, loop.ps_listing())  # pyright: ignore[reportPrivateUsage]
+        children.adopt(f, dict(record), pid, children.ps_listing())
         status = f.status
         assert _no_child(status), status
         assert box.stopped(late).get("code") == "by-hand", status

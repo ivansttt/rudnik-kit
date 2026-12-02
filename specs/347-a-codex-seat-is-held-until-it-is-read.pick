@@ -1,0 +1,20 @@
+records c51b6aa1a298f7f452c8f95c11e59368741a4a18
+tests/test_add.py  its record names rudnik/ticks/probe.py
+tests/test_board.py  its record names rudnik/ticks/probe.py
+tests/test_board_health.py  its record names rudnik/ticks/probe.py
+tests/test_demo.py  its record names tests/grants/347-a-codex-seat-is-held-until-it-is-read.txt
+tests/test_doctor.py  its record names tests/grants/347-a-codex-seat-is-held-until-it-is-read.txt
+tests/test_doctor_misses.py  its record names tests/grants/347-a-codex-seat-is-held-until-it-is-read.txt
+tests/test_lock.py  its record names rudnik/ticks/probe.py
+tests/test_lock_freeze.py  its record names tests/grants/347-a-codex-seat-is-held-until-it-is-read.txt
+tests/test_module_budget.py  its record names rudnik/ticks/probe.py
+tests/test_plugins_skipped.py  its record names rudnik/ticks/probe.py
+tests/test_probe.py  the spec names it
+tests/test_probe_claude.py  its record names rudnik/ticks/probe.py
+tests/test_probe_reserve.py  its record names rudnik/ticks/probe.py
+tests/test_rehearse.py  its record names rudnik/ticks/probe.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/ticks/probe.py
+tests/test_remove.py  its record names rudnik/ticks/probe.py
+tests/test_sandbox.py  its record names rudnik/ticks/probe.py
+tests/test_service.py  its record names tests/grants/347-a-codex-seat-is-held-until-it-is-read.txt
+tests/test_workers_spread.py  its record names tests/grants/347-a-codex-seat-is-held-until-it-is-read.txt

@@ -4,10 +4,11 @@ not write it, and only a defect sends it back. An answer fits whole or it is no 
 import json
 import subprocess
 import tempfile
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from rudnik import cli, conf, creds, project, role, route
+from rudnik import cli, conf, creds, local, project, role, route, seats
 from rudnik.feature import Feature
 
 # The planner's JSON narrowers, shared rather than copied: a value from a model answer is narrowed item by item.
@@ -106,18 +107,8 @@ def check(answer: object) -> list[str]:
     return faults
 
 
-def _git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(clone), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
-    )
-
-
 def _out(clone: Path, *args: str) -> str:
-    done = _git(clone, *args)
+    done = project.run(clone, *args)
     if done.returncode != 0:
         raise cli.Refused(f"git {args[0]} in the review's clone: {done.stderr.strip()}")
     return done.stdout
@@ -129,12 +120,12 @@ def _base(f: Feature, clone: Path, head: str, started: str) -> str:
     # A refused or stalled git for main costs the review its main, never the review itself.
     try:
         project.fetch(f.project)
-        fetched = _git(
+        fetched = project.run(
             clone, "fetch", "-q", main, "refs/remotes/origin/main:refs/heads/main"
         )
         if fetched.returncode != 0:
             return started
-        parted = _git(clone, "merge-base", "main", head)
+        parted = project.run(clone, "merge-base", "main", head)
     except (cli.Refused, subprocess.TimeoutExpired):
         return started
     return (
@@ -257,10 +248,13 @@ def run(f: Feature) -> tuple[str, Record | None]:
         )
         if not line:
             got = ask(prompt, authors=authors)
-        if got and _judged(got, head)[2] and opted("confirm"):
+        if got and _judged(got, head)[2]:
             said = f"{prompt}\n\n{CONFIRM}\n{json.dumps(got.answer)}"
-            again = ask(said, authors=(*authors, got.family))
-            got = again if again.state == "ok" else got
+            if got.family == local.NAME:
+                got = _verified(got, said)
+            elif opted("confirm"):
+                again = ask(said, authors=(*authors, got.family))
+                got = again if again.state == "ok" else got
     line, record, count = _judged(got, head) if got else (line, None, count)
     conf.write_atomic(f.work / REVIEW_FILE, f"{line}\n")
     f.log(
@@ -275,6 +269,21 @@ def run(f: Feature) -> tuple[str, Record | None]:
         family=(got and got.family) or None,
     )
     return line, record
+
+
+def _verified(got: role.Result, said: str) -> role.Result:
+    """A local seat's blocking findings block only as its verifier confirms them (spec 334): the answer of [seats.local]
+    verifier's model (else the seat's own) to said is the review, read as role.scan reads any answer (a key named twice
+    is no answer); one that does not fit whole fails it, so none blocks."""
+    row = seats.table().get(local.NAME)
+    row = row if conf.is_table(row) else {}
+    model = str(row.get("verifier") or got.model)
+    _, out, err = local.ask(row, model, said, role.REVIEW_SECONDS)
+    found, fault = role.scan(out.decode(errors="replace"))
+    if len(found) == 1 and not check(found[0]):
+        return replace(got, answer=found[0])
+    why = err.decode(errors="replace") or fault or "no answer that fits whole"
+    return replace(got, state="unconfirmed", why=f"the verifier {model}: {why}")
 
 
 def read(f: Feature) -> None:

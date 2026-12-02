@@ -7,45 +7,21 @@ never signalled.
 
 import importlib
 import pkgutil
-import shutil
-import subprocess
 
-from rudnik import cli, conf, feature, land, order, project, stops, take, ticks
-from rudnik.children import (  # Cannot, Listing, ZOMBIE, ps_listing and end are read as loop.<name> too
-    ZOMBIE,  # noqa: F401
-    Cannot,
-    Listing,
-    _adopt,  # pyright: ignore[reportPrivateUsage]
-    _gating,  # pyright: ignore[reportPrivateUsage]
-    _live,  # pyright: ignore[reportPrivateUsage]
-    _started,  # pyright: ignore[reportPrivateUsage]
-    end,
-    ps_listing,
+from rudnik import (
+    children,
+    cli,
+    conf,
+    feature,
+    land,
+    order,
+    project,
+    stops,
+    take,
+    ticks,
 )
 from rudnik.feature import Feature, Status
-
-# BOX, WAITS, STOPS, ISO_Z, ISO_Z_SHAPE, wait, stop, lift and end_ending are read as loop.<name> too.
-from rudnik.stops import (  # noqa: F401
-    BOX,
-    ISO_Z,
-    ISO_Z_SHAPE,
-    STOPS,
-    WAITS,
-    Seen,
-    _end_wait,  # pyright: ignore[reportPrivateUsage]
-    _moment,  # pyright: ignore[reportPrivateUsage]
-    _stop_finishing,  # pyright: ignore[reportPrivateUsage]
-    _unfinished,  # pyright: ignore[reportPrivateUsage]
-    _wait_over,  # pyright: ignore[reportPrivateUsage]
-    end_ending,
-    given,
-    lift,
-    stop,
-    wait,
-)
-
-# ONE_FAMILY, free_slots and two_families are read as loop.<name> too.
-from rudnik.take import ONE_FAMILY, free_slots, say, two_families  # noqa: F401
+from rudnik.take import say
 
 RESULT = "step.result"
 STEP_LOG = "step.log"
@@ -83,7 +59,7 @@ PIDLESS_STARTS = 2
 
 def tick(project_name: str) -> None:
     """One tick of a project: its features one step each, then the takes, then every module of rudnik.ticks."""
-    _started[:] = [child for child in _started if child.poll() is None]
+    children.reap()
     try:
         _move(project_name)
     finally:
@@ -96,25 +72,28 @@ def _move(name: str) -> None:
     current = order.read(repo)
     root = conf.state_dir() / name / "features"
     for folder in sorted(root.iterdir()) if root.is_dir() else []:
-        if not (folder / "work" / feature.STATUS).is_file():
-            shutil.rmtree(folder)
+        try:  # an entry that cannot be searched or removed is said each tick and stays; the tick goes on (spec 363)
+            if not (folder / "work" / feature.STATUS).is_file():
+                feature.remove_folder(folder)
+        except OSError as err:
+            say(name, f"{folder.name} cannot be swept and stays: {err}")
     try:
-        listing = ps_listing()
-    except Cannot as err:
+        listing = children.ps_listing()
+    except children.Cannot as err:
         say(name, f"no feature is touched: {err}")
         listing = None
     seen = _seen(name)
-    gating = listing is not None and _gating(listing)
+    gating = listing is not None and children.gating(listing)
     for f in feature.features(name) if listing is not None else []:
         try:
             gating = _one(f, current, listing or {}, seen, gating)
-        except (Cannot, OSError, cli.Refused) as err:
+        except (children.Cannot, OSError, cli.Refused) as err:
             if f.folder.exists():
                 say(name, f"{f.spec}: {err}")
-    take._take(name, current, BOX)  # pyright: ignore[reportPrivateUsage]
+    take.take(name, current, stops.BOX)
 
 
-def _seen(name: str) -> Seen | None:
+def _seen(name: str) -> stops.Seen | None:
     """What the ledger holds, by kind, spec, claim and stop; None when it cannot be read.
 
     Unread, it is not said: a take or a stop record it may owe waits for a tick that reads it, and a tick that owes
@@ -132,8 +111,8 @@ def _seen(name: str) -> Seen | None:
 def _one(
     f: Feature,
     current: order.Order,
-    listing: Listing,
-    seen: Seen | None,
+    listing: children.Listing,
+    seen: stops.Seen | None,
     gating: bool,
 ) -> bool:
     """Move f one step; whether a gated child runs on this box now."""
@@ -147,24 +126,24 @@ def _one(
         f.log("take", claim=claim)
     if "ending" in status:
         # Before a stop is published, and before any start: a child a stop took is ended first.
-        end_ending(f)
+        stops.end_ending(f)
     stopped = status.get("stopped")
-    if given(f, current.specs()[f.spec], stopped):
+    if stops.given(f, current.specs()[f.spec], stopped):
         return gating
     if stopped is not None:
-        _unfinished(f, held, stopped, seen)
-        if held[:2] == (BOX, "stopped"):
+        stops.unfinished(f, held, stopped, seen)
+        if held[:2] == (stops.BOX, "stopped"):
             _landed_after_stop(f, status.get("head"), held[2])
         return gating
-    live = _live(f, status.get("child"), listing)
+    live = children.live(f, status.get("child"), listing)
     if live is not None:
-        _adopt(f, status.get("child"), live, listing)
+        children.adopt(f, status.get("child"), live, listing)
         return gating
     if "child" in status:
         ended = _ended(f, status, gating)
         if ended is not None:
             return ended
-    if not _wait_over(f):
+    if not stops.wait_over(f):
         return gating
     return _start(f, str(f.status.get("step")), gating)
 
@@ -177,14 +156,14 @@ def _landed_after_stop(f: Feature, head: object, claim: str) -> None:
 
     def landed_line(line: order.Order) -> None:
         # Only this box's stopped line under claim, as main holds it now: another box's line or a retry is Lost.
-        if line.held(f.spec) != (BOX, "stopped", claim):
-            raise order.Lost(f"{f.spec} is not stopped on {BOX} under {claim}")
+        if line.held(f.spec) != (stops.BOX, "stopped", claim):
+            raise order.Lost(f"{f.spec} is not stopped on {stops.BOX} under {claim}")
         line.land(f.spec, sha, claim, "stopped")
 
     _ = order.change(
         project.main(f.project),
         landed_line,
-        f"{f.spec} landed {sha}, found on main after its stop on {BOX}",
+        f"{f.spec} landed {sha}, found on main after its stop on {stops.BOX}",
     )
 
 
@@ -198,11 +177,11 @@ def _ended(f: Feature, status: Status, gating: bool) -> bool | None:
         return _start(f, step, gating, starts + 1)
     if said is None and starts:
         # A step that keeps dying before its pid is known stops (spec 60-026), under its step's failure code.
-        stop(f, FAILURES[step][_known(f, step, "")], DIED)
+        stops.stop(f, FAILURES[step][_known(f, step, "")], DIED)
         return gating
     answer = said or ""
     if answer.split(maxsplit=1)[:1] == ["lost"]:
-        end(f, status.get("child"))
+        children.end(f, status.get("child"))
         f.remove()
         return gating
     settle(f, answer)
@@ -217,10 +196,10 @@ def settle(f: Feature, answer: str) -> None:
     word, why = [*said.split(maxsplit=1), ""][:2]
     if word == "wait":
         until, code, reason = [*why.split(maxsplit=2), "", ""][:3]
-        wait(f, code, reason, _moment(until))
+        stops.wait(f, code, reason, stops.moment(until))
         return
     if word in STOPPING:
-        stop(f, STOPPING[word], why)
+        stops.stop(f, STOPPING[word], why)
         return
     _go_on(f, status, _known(f, step, word), said)
 
@@ -257,7 +236,7 @@ def _go_on(f: Feature, status: Status, word: str, said: str) -> None:
     with f.hold() as moved:
         _ = moved.pop("child", None)
         _ = moved.pop("backoff", None)
-        _end_wait(moved)
+        stops.end_wait(moved)
         counts = None if failing else moved.pop("failures", None)  # `moved` stays (185)
         if conf.is_table(counts) and "moved" in counts:
             moved["failures"] = {"moved": counts["moved"]}
@@ -270,17 +249,21 @@ def _go_on(f: Feature, status: Status, word: str, said: str) -> None:
 
 
 def _not_mine(
-    f: Feature, status: Status, line: list[str] | None, listing: Listing, gating: bool
+    f: Feature,
+    status: Status,
+    line: list[str] | None,
+    listing: children.Listing,
+    gating: bool,
 ) -> None:
     """A feature whose line lost its claim ends, unless it is a landing whose push went: that one
     is finished. A withdrawn line (spec 238) ends it always."""
     if "ending" in status:
-        end_ending(f)
+        stops.end_ending(f)
     head = status.get("head")
     if line == ["withdrawn"] or not (
         isinstance(head, str) and _on_main(f.project, head)
     ):
-        end(f, status.get("child"))
+        children.end(f, status.get("child"))
         f.remove()
         return
     stopped = status.get("stopped")
@@ -294,12 +277,14 @@ def _not_mine(
             _ = cleared.pop("stopped", None)
             _ = cleared.pop("finishing", None)
         status = f.status
-    if status.get("stopped") is not None or _live(f, status.get("child"), listing):
+    if status.get("stopped") is not None or children.live(
+        f, status.get("child"), listing
+    ):
         return
     count = status.get("finishing", 0)
     count = count if isinstance(count, int) else 0
     if count >= FINISHING_STARTS:
-        _stop_finishing(f, count)
+        stops.stop_finishing(f, count)
         return
     with f.hold() as held:
         held["finishing"] = count + 1
@@ -353,25 +338,16 @@ def _start(f: Feature, step: str, gating: bool, starts: int = 1) -> bool:
         held["child"] = {"starting": starts}
         _ = held.pop("waiting", None)
         # The wait ends when its step really starts, so a start the gate refused is still waited.
-        _end_wait(held)
+        stops.end_wait(held)
     with f.hold() as held:
         # A stop between the two holds took the record: nothing is spawned.
         if _stopping(held):
             return gating
-        with (f.work / STEP_LOG).open("ab") as log:
-            child = subprocess.Popen(
-                ["rudnik", "step", f.project, f.spec],
-                cwd=f.folder,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        _started.append(child)
-        record = {"pid": child.pid, "starting": starts}
+        pid = children.spawn(f, f.work / STEP_LOG)
+        record = {"pid": pid, "starting": starts}
         held["child"] = record
     # A ps that fails here signals nothing: the record names the child by its pid and its command line.
-    _adopt(f, record, child.pid, ps_listing())
+    children.adopt(f, record, pid, children.ps_listing())
     return gating or step == "gated"
 
 

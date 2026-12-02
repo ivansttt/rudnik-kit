@@ -1,0 +1,17 @@
+records 8bde56ddfcc832e82f4f0e99c66ece99fca9328d
+tests/test_add.py  its record names specs/309-the-build-running-analysers-run-in-the-gates-sandbox.md
+tests/test_analysers.py  the spec names it
+tests/test_analysers_sandbox.py  the spec names it
+tests/test_demo.py  its record names specs/309-the-build-running-analysers-run-in-the-gates-sandbox.md
+tests/test_doctor.py  its record names README.md
+tests/test_doctor_misses.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_lock.py  its record names specs/309-the-build-running-analysers-run-in-the-gates-sandbox.md
+tests/test_lock_freeze.py  its record names specs/309-the-build-running-analysers-run-in-the-gates-sandbox.md
+tests/test_module_budget.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_rehearse.py  its record names README.md
+tests/test_rehearse_plea_judged.py  its record names README.md
+tests/test_sandbox.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_service.py  its record names tests/grants/309-the-build-running-analysers-run-in-the-gates-sandbox.txt
+tests/test_update_release.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_update_switch.py  its record names plugins/analysers/rudnik_analysers/__init__.py
+tests/test_workers_spread.py  its record names specs/309-the-build-running-analysers-run-in-the-gates-sandbox.md

@@ -85,21 +85,6 @@ def seats_here(*, versions: bool = True) -> dict[str, conf.Table]:
     return _seats(seats.table(), versions)
 
 
-def _seconds(role: str) -> float:
-    if role == "review":
-        return REVIEW_SECONDS
-    limits = conf.load().get("limits", {})
-    build = limits.get("build", {}) if conf.is_table(limits) else None
-    minutes = (
-        build.get("minutes", detect.BUILD_MINUTES) if conf.is_table(build) else None
-    )
-    if not isinstance(minutes, int | float) or minutes <= 0:
-        raise ValueError(
-            f"{conf.mine_path()}: limits.build.minutes is not a positive number"
-        )
-    return float(minutes) * 60.0
-
-
 class DuplicateKeyError(ValueError):
     """A JSON object that names one key twice: decoding would keep the last value and drop the rest."""
 
@@ -337,7 +322,9 @@ def ask(
         role,
         prompt,
         cwd,
-        _seconds(role),
+        REVIEW_SECONDS
+        if role == "review"
+        else conf.limit("build", "minutes", default=detect.BUILD_MINUTES) * 60,
         check,
         box,
         sessions,

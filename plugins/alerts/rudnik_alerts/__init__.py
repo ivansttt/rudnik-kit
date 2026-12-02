@@ -6,6 +6,7 @@ A record becomes a message once, and a message a server answered 2xx is never se
 import base64
 import contextlib
 import http.client
+import importlib
 import json
 import os
 import socket
@@ -81,7 +82,8 @@ def unset() -> str | None:
 
 
 def post(title: str, body: str, priority: str = "high") -> bool:
-    """POST one message to the [alerts] url; True when a server answered 2xx. Nothing is sent while RUDNIK_NO_ALERTS is set."""
+    """POST one message to the [alerts] url; True when a server answered 2xx. Nothing is sent while RUDNIK_NO_ALERTS is set.
+    A high one taken goes by Web Push too, to each phone the board keeps (spec 364); a low one rings no phone."""
     url, token = _config()
     if os.environ.get(OFF) is not None or not url:
         return False
@@ -97,7 +99,11 @@ def post(title: str, body: str, priority: str = "high") -> bool:
         if not value or _header(value) != value:
             raise ValueError(f"[alerts] token {token} is unset or not plain ASCII")
         headers["Authorization"] = f"Bearer {value}"
-    return _exchange(parts, body.encode("utf-8"), headers)
+    taken = _exchange(parts, body.encode("utf-8"), headers)
+    if taken and priority == "high":
+        with contextlib.suppress(ImportError):
+            importlib.import_module("rudnik_board.webpush").send(title, body)
+    return taken
 
 
 def _exchange(url: SplitResult, body: bytes, headers: dict[str, str]) -> bool:

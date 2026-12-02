@@ -4,6 +4,12 @@
 # exits (default [0]): statuses whose output is read; any other exit, or a signal, is a crash and gives a note.
 # whole (default false): read each revision's matching files, retaining findings only on changed files.
 # each (default false): run the command once a file, for a tool that reads only the first path it is given.
+# network (default false): its sandbox has the network (spec 324); every table without `sandbox` runs in one with none.
+# fetch.<machine> (spec 339): [URL, sha256] pairs for that architecture (x86_64, aarch64), fetched once into the state's
+# analysers-tools/<tool>, a .tgz, .tar.gz or .tar.xz unpacked beside as <name>.<sha256>.d, mounted read-only in the sandbox;
+# bin names each command's one fetched file by a glob there, linked into analysers-tools/<tool>/bin, first on the run's PATH.
+# A machine not named fetches nothing: the image's own tool runs. Each is its vendor's static build (musl where both are
+# offered), so any image runs it; squawk's and Node's (basedpyright) need the image's glibc.
 
 # --no-cache: the judge must not write the tree, and ruff writes .ruff_cache by default.
 [ruff]
@@ -12,6 +18,9 @@ files = ["*.py", "*.pyi"]
 reader = "ruff_json"
 blocks = ["F401", "F811", "F821", "F841"]  # unused import, redefined, undefined name, unused variable
 exits = [0, 1]  # ruff exits 1 on findings without --exit-zero, 2 on an error
+bin = { ruff = "*.d/*/ruff" }
+fetch.x86_64 = [["https://github.com/astral-sh/ruff/releases/download/0.16.10/ruff-x86_64-unknown-linux-musl.tar.gz", "ad1b2138407a0c53b936524df99d87211333f7bc40478d6860f42994597f7ff0"]]
+fetch.aarch64 = [["https://github.com/astral-sh/ruff/releases/download/0.16.10/ruff-aarch64-unknown-linux-musl.tar.gz", "38ebc0ec3e0de538d1c399729ca04e124749211d66aa134c24ad0c1f09a935b9"]]
 
 [shellcheck]
 command = ["shellcheck", "--format=json1", "{files}"]
@@ -19,7 +28,14 @@ files = ["*.sh", "*.bash"]
 reader = "shellcheck_json1"
 exits = [0, 1]
 blocks = []
+bin = { shellcheck = "*.d/shellcheck-v*/shellcheck" }
+fetch.x86_64 = [["https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz", "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87"]]
+fetch.aarch64 = [["https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.aarch64.tar.xz", "324a7e89de8fa2aed0d0c28f3dab59cf84c6d74264022c00c22af665ed1a09bb"]]
 
+# basedpyright is JavaScript with no binary of its own: npm's package (bundled, no dependency; its index.js starts with
+# `#!/usr/bin/env node`) and Node's own build for the machine, the 24 LTS: it needs the image's glibc and libstdc++, as a
+# slim Debian has, where Node 26 needs libatomic too. The PyPI wheel is the same JavaScript launched by a Python package of
+# Node, so it would need the image's Python as well, and a console script no wheel holds.
 [basedpyright]
 command = ["basedpyright", "--outputjson", "{files}"]
 files = ["*.py", "*.pyi"]
@@ -27,9 +43,12 @@ reader = "basedpyright_json"
 exits = [0, 1]
 whole = true
 blocks = ["reportUndefinedVariable", "reportPossiblyUnboundVariable"]
+bin = { basedpyright = "basedpyright-*.d/package/index.js", node = "node-*.d/*/bin/node" }
+fetch.x86_64 = [["https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-x64.tar.xz", "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369"], ["https://registry.npmjs.org/basedpyright/-/basedpyright-1.32.1.tgz", "4432a781e7a84a54404980934c1d7f7d2a9655e8d9adcbebf34d8680ef2cd392"]]
+fetch.aarch64 = [["https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-arm64.tar.xz", "2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b"], ["https://registry.npmjs.org/basedpyright/-/basedpyright-1.32.1.tgz", "4432a781e7a84a54404980934c1d7f7d2a9655e8d9adcbebf34d8680ef2cd392"]]
 
-# PMD and CPD read the Java files they are given and run no build; Error Prone, Infer and SpotBugs run the project's build,
-# which executes the branch's code, so they stay in the project's own check. PMD 7 takes its files after `-d`.
+# PMD and CPD read the Java files they are given and run no build; Error Prone and SpotBugs run the project's build,
+# which executes the branch's code, so they are sandbox tables (below). PMD 7 takes its files after `-d`.
 [pmd]
 command = ["pmd", "check", "--no-progress", "--no-fail-on-violation", "--format", "sarif", "--rulesets", "rulesets/java/quickstart.xml", "-d", "{files}"]
 files = ["*.java"]
@@ -46,21 +65,8 @@ exits = [0]
 whole = true
 blocks = []
 
-# semgrep reads the files it is given, one registry config a language; it blocks nothing until a measured precision pass says
-# a rule may. Roslyn's analysers and InspectCode run restore and the build, which executes the branch, so they stay out.
-[semgrep-csharp]
-command = ["semgrep", "scan", "--sarif", "--metrics=off", "--disable-version-check", "--config", "p/csharp", "{files}"]
-files = ["*.cs"]
-reader = "sarif"
-exits = [0]
-blocks = []
-
-[semgrep-java]
-command = ["semgrep", "scan", "--sarif", "--metrics=off", "--disable-version-check", "--config", "p/java", "{files}"]
-files = ["*.java"]
-reader = "sarif"
-exits = [0]
-blocks = []
+# No semgrep registry config (p/java, p/csharp, spec 310): its rules named no bug on TOOLS1's sets, and it
+# fetched them from the network on every run, so a box with none had a could-not-run note from a tool that finds nothing.
 
 # A secret is a flaw by definition (spec 279). `gitleaks dir` reads only the first path it is given, so it runs once a file.
 # The branch must not hide its own secret: --gitleaks-ignore-path /dev/null leaves its .gitleaksignore unread and
@@ -72,6 +78,9 @@ files = ["*"]
 reader = "gitleaks_json"
 each = true
 blocks = ["*"]
+bin = { gitleaks = "*.d/gitleaks" }
+fetch.x86_64 = [["https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz", "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb"]]
+fetch.aarch64 = [["https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_arm64.tar.gz", "eff65261156100e5d94a6b3dec313d532fddfe19ae1590bf7a2b4f2699128356"]]
 
 # A known vulnerability of a package a changed lockfile names, at the root or in a folder (spec 279); one the base's
 # lockfile already had stays old. It asks api.osv.dev of the packages, so a box without the network notes it could not
@@ -99,4 +108,165 @@ files = [
 ]
 reader = "osv_json"
 exits = [0, 1, 128]
+network = true
 blocks = ["*"]
+bin = { osv-scanner = "osv-scanner_linux_*" }
+fetch.x86_64 = [["https://github.com/google/osv-scanner/releases/download/v2.2.4/osv-scanner_linux_amd64", "7702cd1e5d9f5059dd9570f4ad967f27d3c5f5391b371ec937b384c238177f55"]]
+fetch.aarch64 = [["https://github.com/google/osv-scanner/releases/download/v2.2.4/osv-scanner_linux_arm64", "94d1c520b30a7e28b0189b2a1dd24c7b08f41887186e8ae3f811067ec9ed7043"]]
+
+# Spec 325: the rest of a three-box fleet's gate tools that read a branch's files and build nothing, each finding new
+# only where the branch added it. Their files are the fleet's detect globs, a bare name at the root or in a folder.
+# A GitHub Actions workflow's mistakes (a bad expression, an unknown action input). Exit 1 is findings.
+[actionlint]
+command = ["actionlint", "-format", "{{json .}}", "{files}"]
+files = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
+reader = "actionlint_json"
+exits = [0, 1]
+blocks = []
+bin = { actionlint = "*.d/actionlint" }
+fetch.x86_64 = [["https://github.com/rhysd/actionlint/releases/download/v1.7.8/actionlint_1.7.8_linux_amd64.tar.gz", "be92c2652ab7b6d08425428797ceabeb16e31a781c07bc388456b4e592f3e36a"]]
+fetch.aarch64 = [["https://github.com/rhysd/actionlint/releases/download/v1.7.8/actionlint_1.7.8_linux_arm64.tar.gz", "4c65dbb2d59b409cdd75d47ffa8fa32af8f0eee573ac510468dc2275c48bf07c"]]
+
+# A Dockerfile's or Containerfile's mistakes and unsafe habits.
+[hadolint]
+command = ["hadolint", "--format", "json", "{files}"]
+files = ["Dockerfile", "*/Dockerfile", "Containerfile", "*/Containerfile", "*.Dockerfile", "*.Containerfile"]
+reader = "hadolint_json"
+exits = [0, 1]
+blocks = []
+bin = { hadolint = "hadolint-linux-*" }
+fetch.x86_64 = [["https://github.com/hadolint/hadolint/releases/download/v2.14.0/hadolint-linux-x86_64", "6bf226944684f56c84dd014e8b979d27425c0148f61b3bd99bcc6f39e9dc5a47"]]
+fetch.aarch64 = [["https://github.com/hadolint/hadolint/releases/download/v2.14.0/hadolint-linux-arm64", "331f1d3511b84a4f1e3d18d52fec284723e4019552f4f47b19322a53ce9a40ed"]]
+
+# JavaScript and TypeScript lints; rdjson is Reviewdog's format, stable and 1-based (biome's own json is experimental).
+[biome]
+command = ["biome", "lint", "--reporter=rdjson", "{files}"]
+files = ["*.ts", "*.tsx", "*.js", "*.mjs"]
+reader = "biome_rdjson"
+exits = [0, 1]
+blocks = []
+bin = { biome = "*.d/package/biome" }
+fetch.x86_64 = [["https://registry.npmjs.org/@biomejs/cli-linux-x64-musl/-/cli-linux-x64-musl-2.6.6.tgz", "a72fbc762d624ef8a340657ae3203d153e97fc10e6303a646734da8bf16814ec"]]
+fetch.aarch64 = [["https://registry.npmjs.org/@biomejs/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.6.6.tgz", "eff2ec994b7c8136e4a199bf8a302d5c2ca649f49cdbb12b2f91bfea4131d40c"]]
+
+# SQL's linter, read as ANSI SQL: the fleet's engine detection, which names the dialect, is not ported.
+[sqlfluff]
+command = ["sqlfluff", "lint", "--format", "json", "--dialect", "ansi", "{files}"]
+files = ["*.sql"]
+reader = "sqlfluff_json"
+exits = [0, 1]
+blocks = []
+
+# A migration's locking and unsafe DDL (written for PostgreSQL); squawk counts its lines from 0.
+[squawk]
+command = ["squawk", "--reporter", "json", "{files}"]
+files = ["migrations/*.sql", "*/migrations/*.sql"]
+reader = "squawk_json"
+exits = [0, 1]
+blocks = []
+bin = { squawk = "squawk-linux-*" }
+fetch.x86_64 = [["https://github.com/sbdchd/squawk/releases/download/v2.71.0/squawk-linux-x64", "ab978cb412e5e5eb2f06aaa4c5035a1567f6eba53274d7d1e068f73169b88bbd"]]
+fetch.aarch64 = [["https://github.com/sbdchd/squawk/releases/download/v2.71.0/squawk-linux-arm64", "cc6b563f205e9d93472232ca21113c736d6e1f45a7ce700170b7e17bcecc9b7f"]]
+
+# Infrastructure config's misconfigurations (Kubernetes, Terraform, compose, Dockerfiles): `trivy config` takes one folder,
+# never a list of files, so it reads the whole revision; it fetches its checks, so it has the network. Its SARIF says
+# error for HIGH and CRITICAL, and each new one blocks (a container run as root, a public bucket).
+[trivy]
+command = ["trivy", "config", "--format", "sarif", "--quiet", "."]
+files = ["*.tf", "*.tf.json", "*.yaml", "*.yml", "*.json", "Dockerfile", "*/Dockerfile", "Containerfile", "*/Containerfile"]
+reader = "sarif"
+whole = true
+network = true
+blocks = ["*"]
+bin = { trivy = "*.d/trivy" }
+fetch.x86_64 = [["https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz", "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"]]
+fetch.aarch64 = [["https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-ARM64.tar.gz", "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3"]]
+
+# Spec 353: a three-box fleet's Python reading tools and lizard, each the image's own (a PyPI package with its dependencies,
+# which no one pinned download holds, as sqlfluff), their output read as pylint 4.0, vulture 2.14 and lizard 1.17 print it.
+# Notes alone, until a measured precision pass says a rule may block.
+# An import cycle runs through modules no one-file linter reads together, so pylint reads every Python file, every checker
+# off but cyclic-import, which ruff has not. Its exit is a mask of the kinds of message it printed; 32 is its usage error.
+[pylint]
+command = ["pylint", "--disable=all", "--enable=cyclic-import", "--output-format=json", "{files}"]
+files = ["*.py"]
+reader = "pylint_json"
+exits = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+whole = true
+blocks = []
+
+# A function the branch added is dead only against every file, the ones it left alone too, so vulture reads every Python
+# file; as every whole table, it notes in the changed files alone. At 60%, vulture's rating of every unused function, class,
+# method and variable; it reads the project's [tool.vulture] whitelist.
+# Exit 3 is dead code found, 1 a file it could not read.
+[vulture]
+command = ["vulture", "--min-confidence", "60", "{files}"]
+files = ["*.py"]
+reader = "vulture_text"
+exits = [0, 3]
+whole = true
+blocks = []
+
+# A function whose cyclomatic complexity is over 15, lizard's own bar, in any stack it reads; its length and argument bars
+# set past any function, so that only complexity warns. Exit 1 is a warning.
+[lizard]
+command = ["lizard", "--warnings_only", "-C", "15", "-L", "1000000", "-a", "1000000", "{files}"]
+files = ["*.py", "*.java", "*.cs", "*.ts", "*.tsx", "*.js"]
+reader = "lizard_warnings"
+exits = [0, 1]
+blocks = []
+
+# Spec 354: trufflehog asks each secret's provider whether it works, so it has the network, as osv-scanner. A verified one,
+# a live key, blocks; one it could not check (no network, its provider down) is a note, and gitleaks still blocks every
+# secret. --no-update: the pinned build never replaces itself. Exit 1 is a fatal error, never a finding.
+[trufflehog]
+command = ["trufflehog", "filesystem", "--json", "--no-update", "--results=verified,unknown", "{files}"]
+files = ["*"]
+reader = "trufflehog_json"
+network = true
+blocks = ["trufflehog-verified"]
+bin = { trufflehog = "*.d/trufflehog" }
+fetch.x86_64 = [["https://github.com/trufflesecurity/trufflehog/releases/download/v3.99.9/trufflehog_3.99.9_linux_amd64.tar.gz", "12050095c8063bf4d34f9f6cbce6ba9fa8d0deea9d503d0570364feba093658e"]]
+fetch.aarch64 = [["https://github.com/trufflesecurity/trufflehog/releases/download/v3.99.9/trufflehog_3.99.9_linux_arm64.tar.gz", "778b1913196dc9b9234e8fd366f64387efeb08c01930a1d2110dcb2ffd07e68b"]]
+
+# Copied code in every stack but Java, whose copies cpd notes, so no file gives two copy notes: jscpd reads every file of its
+# globs (a copy shows only among those), at its default 50 tokens. It is npm's, the image's own; it writes its report to a
+# folder alone, so its script prints that file and sends its own chatter to stderr; one with no jscpd exits as SHELL does.
+[jscpd]
+command = ["sh", "-c", "command -v jscpd > /dev/null || exit 123; jscpd --silent --reporters json --output .rudnik-jscpd \"$@\" >&2 && cat .rudnik-jscpd/jscpd-report.json", "jscpd", "{files}"]
+files = ["*.py", "*.sh", "*.js", "*.ts", "*.tsx", "*.cs", "*.sql"]
+reader = "jscpd_json"
+whole = true
+blocks = []
+
+# Error Prone, SpotBugs and Roslyn's analysers build the branch, which runs its code (spec 309): a `sandbox` table runs only
+# in the gate's sandbox, through gate.check, with the project's own image (`from`: a JDK and Maven or Gradle, or the .NET SDK)
+# and what its setup put in $RUDNIK_DEPS (m2, gradle, its NuGet restore); never on this machine. Its words run with the
+# folder of build.sh and of the `fetch` downloads ([URL, sha256] pairs, fetched here, mounted read-only) first on PATH,
+# writing into $RUDNIK_OUT. A box with no sandbox skips them in one line; a build that fails or outlasts the gate is skipped.
+# They block nothing until a measured precision pass says a rule may.
+[error-prone]
+command = ["build.sh", "error-prone"]
+files = ["*.java"]
+reader = "javac_text"
+sandbox = true
+blocks = []
+fetch = [
+    ["https://repo1.maven.org/maven2/com/google/errorprone/error_prone_core/2.52.0/error_prone_core-2.52.0-with-dependencies.jar", "3efb5a1d65ebcb68dd8dfb228f0c05943a551b5d740455bf166df6e0e302b6bb"],
+    ["https://repo1.maven.org/maven2/io/github/eisop/dataflow-errorprone/3.41.0-eisop1/dataflow-errorprone-3.41.0-eisop1.jar", "10434fba4e53f55fa9c76904cde414b918932548c9dfc4e2d634ac05ff7a7d10"],
+]
+
+[spotbugs]
+command = ["build.sh", "spotbugs"]
+files = ["*.java"]
+reader = "sarif"
+sandbox = true
+blocks = []
+fetch = [["https://github.com/spotbugs/spotbugs/releases/download/4.9.8/spotbugs-4.9.8.tgz", "2eb8e0f2b223c22ffa2ce0c1cf1be4127dde19d240b8f7ce69a5fd3ad5c36ff3"]]
+
+[roslyn]
+command = ["build.sh", "roslyn"]
+files = ["*.cs"]
+reader = "sarif"
+sandbox = true
+blocks = []

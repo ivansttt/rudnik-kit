@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -140,9 +139,7 @@ def _announce(url: str) -> None:
     ref = ANNOUNCED + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
     for name in project.projects():
         made = project.git(
-            name,
-            *("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost"),
-            *("commit-tree", "origin/main^{tree}", "-m", url),
+            name, "commit-tree", "origin/main^{tree}", "-m", url, identity=True
         )
         if made.returncode != 0:
             raise cli.Refused(f"{name}: announcing {url}: {made.stderr.strip()}")
@@ -160,14 +157,7 @@ def _bring(name: str, url: str) -> None:
         return
     clone = project.main(name)
     clone.parent.mkdir(parents=True, exist_ok=True)
-    done = subprocess.run(
-        ["git", "clone", "-q", url, str(clone)],
-        env=project.env(name, url),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
-    )
+    done = project.run(None, "clone", "-q", url, str(clone), env=project.env(name, url))
     if done.returncode != 0:
         raise _refusal(name, f"git clone {_shown(url)}: {done.stderr.strip()}")
 

@@ -256,7 +256,8 @@ def test_the_image_text_follows_the_seats_and_is_built_once(
     # Ready claude and codex, and two key seats that run claude: one line a binary, sorted, at the host's version.
     text = image.containerfile(found)
     assert text.startswith("FROM debian:stable-slim"), text
-    for word in (r"\bpython3\b", r"\bvenv\b", r"\bjust\b", r"\bnpm\b"):
+    # procps brings `ps`, which the kit's own walks of the loop run (spec 340).
+    for word in (r"\bpython3\b", r"\bvenv\b", r"\bjust\b", r"\bnpm\b", r"\bprocps\b"):
         assert re.search(word, text), (word, text)
     assert text.count(CLAUDE_LINE) == 1, text
     assert text.count(CODEX_LINE) == 1, text
@@ -526,6 +527,7 @@ def test_a_node_project_runs_the_node_it_asks_for(
     assert GIT is not None
     (bin_dir / "git").symlink_to(GIT)
     sandbox = importlib.import_module("rudnik.sandbox")
+    mounts = importlib.import_module("rudnik.mounts")
     project = importlib.import_module("rudnik.project")
     asks = {
         "c": {"package.json": NODE_22},
@@ -541,7 +543,7 @@ def test_a_node_project_runs_the_node_it_asks_for(
         _ = kit.clone(origin, project.main(name), env)
         trees[name] = conf.state_dir() / name / "features" / "one"
         trees[name].mkdir(parents=True)
-    assert [sandbox.node_of(n) for n in "cdef"] == ["22", "24", None, None]
+    assert [mounts.node_of(n) for n in "cdef"] == ["22", "24", None, None]
 
     # `rudnik image c` prints the default base, the distribution's Node and then the newest 22.x from nodejs.org, its
     # sum checked; it records c's image under c alone, and c's sandbox runs it.
