@@ -29,7 +29,7 @@ for path in (HERE, ROOT):
 
 import kit
 
-from rudnik import call, cli, conf, creds, image, loop, probe, quota, role, seats
+from rudnik import call, cli, conf, creds, image, loop, probe, quota, role, route, seats
 
 FIRST_TOKEN = "kit-claude-first-token"
 SECOND_TOKEN = "kit-claude-second-token"
@@ -122,6 +122,26 @@ def test_a_second_seat_of_one_vendor_takes_the_call_when_the_first_runs_out(
 
     code, said = _seat(capsys, "add", "claude", "claude-2")
     assert code == 0, said
+    # `add` keeps no copy of the role ranks (spec 385): no `[roles]` table, yet every role that ranks claude names
+    # claude-2 right after it, and a later release's lists still reach the box.
+    mine = tomllib.loads(conf.mine_path().read_text(encoding="utf-8"))
+    assert "roles" not in mine, mine.get("roles")
+    shipped = tomllib.loads(route.SHIPPED.read_text(encoding="utf-8"))
+    ranks = route.load_ranks()
+    for listed, names in shipped.items():
+        if "claude" not in names:
+            continue
+        at = names.index("claude") + 1
+        assert ranks[listed] == [*names[:at], "claude-2", *names[at:]], (
+            listed,
+            ranks[listed],
+        )
+    # A seat is not a vendor to add a seat of: the refusal names the vendor to use, and nothing is written.
+    before = conf.mine_path().read_bytes()
+    code, said = _seat(capsys, "add", "claude-2", "claude-3")
+    assert code == 2, said
+    assert "rudnik seat add claude " in said, said
+    assert conf.mine_path().read_bytes() == before, "a refused add wrote config.toml"
     conf.write_atomic(
         seats.keys_path(),
         f"CLAUDE_CODE_OAUTH_TOKEN={FIRST_TOKEN}\n{SECOND_VAR}={SECOND_TOKEN}\n",
@@ -177,6 +197,9 @@ def test_a_second_seat_of_one_vendor_takes_the_call_when_the_first_runs_out(
     assert "claude-2" not in mine.get("vendors", {}), mine
     for listed, names in mine.get("roles", {}).items():
         assert "claude-2" not in names, (listed, names)
+    assert route.load_ranks() == {
+        listed: list(names) for listed, names in shipped.items()
+    }, "the ranks still name the removed seat"
 
 
 # A walk's steps by name: the runs of the stand-in each made, the opens of the login and the names looked up, and what

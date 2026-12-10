@@ -4,9 +4,11 @@ import importlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from importlib.metadata import EntryPoint
 from pathlib import Path
 from types import ModuleType
@@ -52,6 +54,19 @@ if sys.argv[1:2] == ["ps"]:
 if sys.argv[1:2] == ["run"] and any({broke!r} in arg for arg in sys.argv):
     print({broke!r})
     sys.exit(1)
+"""
+# Spec 380: what every git the kit runs through project.run or project.raw begins with, so a power loss empties no file.
+DURABLE = "-c core.fsync=loose-object,reference -c core.fsyncMethod=batch"
+# Set while project.run or project.raw runs; LOGGING_GIT appends the arguments of each git it is set for.
+VIA = "KIT_GIT_VIA_PROJECT"
+# A `git` on PATH: under VIA it appends its arguments to a file as one JSON line; then it runs the real git without VIA,
+# so the gits git itself starts are not counted.
+LOGGING_GIT = """#!{python} -S
+import json, os, sys
+if os.environ.pop({via!r}, None) is not None:
+    with open({calls!r}, "a", encoding="utf-8") as out:
+        out.write(json.dumps(sys.argv[1:]) + "\\n")
+os.execv({git!r}, [{git!r}, *sys.argv[1:]])
 """
 
 
@@ -168,12 +183,41 @@ def _read(path: Path) -> bytes | None:
     return path.read_bytes() if path.exists() else None
 
 
+def _logged_git(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Put LOGGING_GIT in tmp/bin, first on the PATH kit.home gives, and mark project.run and project.raw; the log."""
+    real = shutil.which("git")
+    assert real is not None
+    calls = tmp / "git-calls.jsonl"
+    git = tmp / "bin" / "git"
+    git.parent.mkdir(parents=True, exist_ok=True)
+    _ = git.write_text(
+        LOGGING_GIT.format(python=sys.executable, via=VIA, calls=str(calls), git=real),
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+
+    def marked(real: Callable[..., object]) -> Callable[..., object]:
+        def call(*args: object, **kwargs: object) -> object:
+            os.environ[VIA] = "1"
+            try:
+                return real(*args, **kwargs)
+            finally:
+                _ = os.environ.pop(VIA, None)
+
+        return call
+
+    monkeypatch.setattr(project, "run", marked(project.run))
+    monkeypatch.setattr(project, "raw", marked(project.raw))
+    return calls
+
+
 def test_the_gate_judges_the_branch_merged_with_main_as_it_is_now(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gate = _gate()
+    git_calls = _logged_git(tmp_path, monkeypatch)
     check = "echo checked-merge; test -f feature.txt && ! test -f broken.txt"
     files = {
         "justfile": JUSTFILE,
@@ -605,6 +649,15 @@ def test_the_gate_judges_the_branch_merged_with_main_as_it_is_now(
     assert not only_seen.exists()
     assert not (asked / "runner.json").exists()
 
+    # Spec 380: every git run through project.run or project.raw, from `rudnik add` on, carries DURABLE first.
+    logged = [
+        " ".join(json.loads(text))
+        for text in git_calls.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(logged) > 20, logged
+    loose = [text for text in logged if not text.startswith(DURABLE + " ")]
+    assert not loose, loose
+
 
 def test_a_retry_regates_only_a_stop_whose_table_names_a_regate_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -673,6 +726,32 @@ def test_a_failed_file_is_read_by_line_stripped_and_main_must_name_its_red(
     line, record = gate.run(f)
     assert line == "green", line
     assert record.get("flaky") == ["unit_a"], record
+
+    # Spec 383: main carries a file that makes unit_b red on main as on the merge; the gate carries it green,
+    # and `rudnik status` says main is red from the ledger's newest green gate record.
+    carried = 'test -f red.txt || exit 0; echo unit_b > "$RUDNIK_FAILED"; exit 1'
+    _ = hands.main({".rudnik.toml": _settings(carried), "red.txt": "red\n"})
+    line, record = gate.run(f)
+    assert line == "green", line
+    assert record.get("main_red") == ["unit_b"], record
+    main = str(record["main"])
+    _ = capsys.readouterr()
+    assert cli.main(["status", name]) == 0
+    out = capsys.readouterr().out
+    said = [row for row in out.splitlines() if "main is red at " in row]
+    assert len(said) == 1, out
+    assert f"main is red at {main[:12]}" in said[0], out
+    assert "unit_b" in said[0].split(f"main is red at {main[:12]}", 1)[1], out
+
+    # Main drops the file: the next gate is green with no carry, and status says nothing of a red main.
+    _ = hands.main({"red.txt": None})
+    line, record = gate.run(f)
+    assert line == "green", line
+    assert "main_red" not in record, record
+    _ = capsys.readouterr()
+    assert cli.main(["status", name]) == 0
+    out = capsys.readouterr().out
+    assert "main is red" not in out, out
 
 
 def test_the_gate_installs_anew_with_the_network_and_checks_without(

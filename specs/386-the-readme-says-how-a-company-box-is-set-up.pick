@@ -1,0 +1,19 @@
+records 6fd89e334cb3dc4c8781b8dbc849fb60be96b30a
+tests/test_creds.py  its record names README.md
+tests/test_cursor_seats.py  its record names README.md
+tests/test_doctor.py  its record names README.md
+tests/test_gemini_seat.py  its record names README.md
+tests/test_hold.py  its record names README.md
+tests/test_module_budget.py  its record names tests/test_readme.py
+tests/test_note.py  its record names README.md
+tests/test_privacy_commits.py  its record names README.md
+tests/test_push_commit.py  its record names README.md
+tests/test_readme.py  the spec names it
+tests/test_readme_report.py  its record names README.md
+tests/test_rehearse.py  its record names README.md
+tests/test_rehearse_plea_judged.py  its record names README.md
+tests/test_release.py  its record names README.md
+tests/test_remove.py  its record names README.md
+tests/test_sandbox.py  its record names tests/test_readme.py
+tests/test_seats_table.py  its record names README.md
+tests/test_withdraw.py  its record names README.md

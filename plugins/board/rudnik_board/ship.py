@@ -21,7 +21,7 @@ def ship(name: str, card: str) -> None:
     found = conf.load().get("board")
     if not (conf.is_table(found) and found.get("logs") is True):
         return
-    rows: list[str] = []
+    clone, rows = project.main(name), list[str]()
     for held in feature.features(name):
         log, text = held.work / loop.STEP_LOG, ""
         if log.is_file():
@@ -34,11 +34,12 @@ def ship(name: str, card: str) -> None:
         stopped = held.status.get("stopped")
         if conf.is_table(stopped):
             text += f"stopped {stopped.get('code')}: {stopped.get('why')}\n"
-        blob = _git(name, "hash-object", "-w", "--stdin", given=text)
+        blob = project.out(clone, "hash-object", "-w", "--stdin", stdin=text)
         rows.append(f"100644 blob {blob}\t{held.spec}\n")
-    tree = _git(name, "mktree", given="".join(rows))
-    sha = _git(name, "commit-tree", tree, "-m", "log", given="")
-    _ = _git(name, "push", "-q", "--force", "origin", f"{sha}:{LOGS}{card}")
+    tree = project.out(clone, "mktree", stdin="".join(rows))
+    sha = project.out(clone, "commit-tree", tree, "-m", "log", env=project.IDENTITY)
+    push = ("push", "-q", "--force", "origin", f"{sha}:{LOGS}{card}")
+    _ = project.out(clone, *push, env=project.env(name))
 
 
 def shipped(name: str, box: str, spec: str) -> str | None:
@@ -50,9 +51,8 @@ def shipped(name: str, box: str, spec: str) -> str | None:
             )
         if fetched.returncode != 0:
             return None
-        listed = _git(
-            name, "for-each-ref", "--sort=-committerdate", "--format=%(refname)", LOGS
-        )
+        newest = ("--sort=-committerdate", "--format=%(refname)", LOGS)
+        listed = project.out(project.main(name), "for-each-ref", *newest)
         for ref in listed.splitlines():
             if ref.removeprefix(LOGS).rpartition("-")[0] == box:
                 done = project.git(name, "show", f"{ref}:{spec}")
@@ -61,20 +61,3 @@ def shipped(name: str, box: str, spec: str) -> str | None:
     except (OSError, subprocess.TimeoutExpired, cli.Refused):
         return None
     return None
-
-
-def _git(name: str, *args: str, given: str | None = None) -> str:
-    identity = ("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost")
-    run = ["git", "-C", str(project.main(name)), *identity, *args]
-    done = subprocess.run(
-        run,
-        input=given,
-        env=project.env(name),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
-    )
-    if done.returncode != 0:
-        raise cli.Refused(f"board: no log for {name}: {done.stderr.strip()}")
-    return done.stdout.strip()

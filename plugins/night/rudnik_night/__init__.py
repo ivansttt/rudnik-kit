@@ -27,7 +27,6 @@ TAKEN_OVER_SECONDS = 3 * 3600
 CHECKED = ("green", "red", "flaky")
 VERDICT_TRIES = 3
 Records = dict[str, tuple[str, conf.Table]]
-IDENTITY = ("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost")
 LOG = "night.log"
 LISTED = "%(refname) %(objectname) %(contents:subject)"
 RUN_WORDS = 4  # run <project> <date> <record sha>
@@ -48,7 +47,7 @@ def tick(name: str) -> None:
         return
     day = time.strftime("%Y-%m-%d", local)
     records = _records(name)
-    main = _git(name, "rev-parse", "origin/main")
+    main = project.out(project.main(name), "rev-parse", "origin/main")
     if not _due(records, day, main, started):
         return
     record: dict[str, object] = {
@@ -123,7 +122,13 @@ def _candidates(name: str, green: str, red: str) -> list[Convicted]:
     limit = _night(name).get("blame", DEFAULT_BLAME)
     if not isinstance(limit, int) or limit < 1:
         raise cli.Refused(f"{name}: [night] blame = {limit!r} is not a count")
-    listed = _git(name, "log", "--first-parent", "--format=%H %P %s", f"{green}..{red}")
+    listed = project.out(
+        project.main(name),
+        "log",
+        "--first-parent",
+        "--format=%H %P %s",
+        f"{green}..{red}",
+    )
     found = [LANDING.fullmatch(line) for line in listed.splitlines()]
     return [(m[1], m[2], m[3], m[4]) for m in found if m][:limit]
 
@@ -163,7 +168,14 @@ def _attempt(
         if word != "green":
             return head, REVERT_BLAME[word], ""
         with conf.locked(project.main(name)):
-            _ = _git(name, "fetch", "-q", str(scratch), "HEAD")
+            _ = project.out(
+                project.main(name),
+                "fetch",
+                "-q",
+                str(scratch),
+                "HEAD",
+                env=project.env(name),
+            )
         return head, convicted[0], reverted
     finally:
         shutil.rmtree(scratch)
@@ -175,8 +187,16 @@ def _revert(
     """In a scratch clone of on, the one commit that reverts the landing and sends its spec back; else why not."""
     landing, parent, head, spec = convicted
     at = ("-C", str(scratch))  # after the main clone's -C: git in the scratch clone
-    _ = _git(name, "clone", "-q", "--shared", "--no-checkout", ".", str(scratch))
-    _ = _git(name, *at, "checkout", "-q", "--detach", on)
+    _ = project.out(
+        project.main(name),
+        "clone",
+        "-q",
+        "--shared",
+        "--no-checkout",
+        ".",
+        str(scratch),
+    )
+    _ = project.out(scratch, "checkout", "-q", "--detach", on)
     undo = ("revert", "-m", "1", "--no-edit", "--no-commit", landing)
     if project.git(name, *at, *undo).returncode != 0:
         return "revert conflicts"
@@ -192,10 +212,10 @@ def _revert(
     evidence = f"Land {spec} ({landing[:12]}) is red: {line}\nIts first parent {parent[:12]} is green."
     sent = f"{text}\n\n## Sent back by the night of {date}\n\n{evidence}\n"
     _ = path.write_text(sent, encoding="utf-8")
-    _ = _git(name, *at, "add", "-A")
+    _ = project.out(scratch, "add", "-A")
     message = ("-m", f"Night {date}: send back {spec}", "-m", evidence)
-    _ = _git(name, *at, *IDENTITY, "commit", "-q", *message)
-    return _git(name, *at, "rev-parse", "HEAD")
+    _ = project.out(scratch, "commit", "-q", *message, env=project.IDENTITY)
+    return project.out(scratch, "rev-parse", "HEAD")
 
 
 def _due(records: Records, day: str, main: str, started: float) -> bool:
@@ -291,7 +311,9 @@ def _push(name: str, moves: list[tuple[str, str, str]]) -> bool:
 
 def _remote(name: str, ref: str) -> str:
     """The ref's value on the remote now, '' when it does not exist."""
-    for line in _git(name, "ls-remote", "origin", ref).splitlines():
+    for line in project.out(
+        project.main(name), "ls-remote", "origin", ref, env=project.env(name)
+    ).splitlines():
         sha, _, named = line.partition("\t")
         if named == ref:
             return sha
@@ -299,15 +321,34 @@ def _remote(name: str, ref: str) -> str:
 
 
 def _record_commit(name: str, record: dict[str, object]) -> str:
-    tree = _git(name, "hash-object", "-w", "-t", "tree", "/dev/null")
-    return _git(name, *IDENTITY, "commit-tree", tree, "-m", json.dumps(record))
+    tree = project.out(
+        project.main(name), "hash-object", "-w", "-t", "tree", "/dev/null"
+    )
+    return project.out(
+        project.main(name),
+        "commit-tree",
+        tree,
+        "-m",
+        json.dumps(record),
+        env=project.IDENTITY,
+    )
 
 
 def _records(name: str) -> Records:
     """Every day's record on the remote, by date: its commit and its message's object."""
     with conf.locked(project.main(name)):
-        _ = _git(name, "fetch", "-q", "--prune", "origin", f"+{NIGHT}*:{NIGHT}*")
-    listed = _git(name, "for-each-ref", f"--format={LISTED}", NIGHT)
+        _ = project.out(
+            project.main(name),
+            "fetch",
+            "-q",
+            "--prune",
+            "origin",
+            f"+{NIGHT}*:{NIGHT}*",
+            env=project.env(name),
+        )
+    listed = project.out(
+        project.main(name), "for-each-ref", f"--format={LISTED}", NIGHT
+    )
     found: Records = {}
     for line in listed.splitlines():
         # partition, not split: an empty subject (the green ref on a commit of main) loses its separator to strip.
@@ -320,13 +361,6 @@ def _records(name: str) -> Records:
         if ref != GREEN and conf.is_table(loaded):
             found[ref.removeprefix(NIGHT)] = (sha, loaded)
     return found
-
-
-def _git(name: str, *args: str) -> str:
-    done = project.git(name, *args)
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]} for {name}: {done.stderr.strip()}")
-    return done.stdout.strip()
 
 
 def main(args: list[str]) -> int:

@@ -20,7 +20,7 @@ from rudnik import cli, conf, gate, project, sandbox
 
 # The sources this file tests, opened at collection and in every test: a module imported from a warm __pycache__
 # never opens its .py, and the gate's load record names only what was opened (rule 4).
-SOURCES = ("rudnik/verbs/push.py", "rudnik/gate.py")
+SOURCES = ("rudnik/verbs/push.py", "rudnik/gate.py", "rudnik/order.py")
 README_LINES = 152  # what main holds before spec 250: the sentence joins a line
 
 
@@ -106,19 +106,20 @@ def test_a_hand_commit_lands_on_main_only_through_a_green_gate_and_a_main_that_t
     assert main_at("main^1", "main^2") == [theirs, sha]
 
     # 5. Main moves while the gate runs: the push is refused as moved, made again on the new main, and not gated again.
+    # The gate is a feature's: gate.judged, its merge the landing (spec 381).
     _ = _git(env, *at, "pull", "-q", "--no-rebase", "origin", "main")
-    real, gated, moved = gate.check, list[str](), list[str]()
+    real, gated, moved = gate.judged, list[str](), list[str]()
 
-    def check(*args: object, **kwargs: object) -> str:
-        gated.append(str(args[2]))
-        line = real(*args, **kwargs)
+    def judged(*args: object, **kwargs: object) -> object:
+        gated.append(str(kwargs["merge"] if "merge" in kwargs else args[3]))
+        said = real(*args, **kwargs)
         moved.append(hands.main({"during.txt": "during\n"}))
-        return line
+        return said
 
-    monkeypatch.setattr(gate, "check", check)
+    monkeypatch.setattr(gate, "judged", judged)
     sha = commit({"code.txt": "third\n"})
     code, out, err = push(name)
-    monkeypatch.setattr(gate, "check", real)
+    monkeypatch.setattr(gate, "judged", real)
     assert code == 0, (code, out, err)
     assert gated == [sha], gated
     assert out == f"{name}: main is now at {main_at('main')[0]}\n", out
@@ -159,6 +160,30 @@ def test_a_hand_commit_lands_on_main_only_through_a_green_gate_and_a_main_that_t
     assert main_at("main") == before
     assert project.show(name, "code.txt") == "theirs\n"
 
+    # 8. Main's own red does not refuse a hand push, as it does not a feature (spec 381): main's check names
+    # tests/test_a.py red on main and on the push alike; the push lands and says so. A unit red on the push alone
+    # (tests/test_b.py, which mine.txt turns red) is the commit's own: refused, nothing pushed.
+    monkeypatch.chdir(mine)
+    mains_red = (
+        'echo tests/test_a.py > "$RUDNIK_FAILED"; '
+        'if test -f mine.txt; then echo tests/test_b.py >> "$RUDNIK_FAILED"; fi; exit 1'
+    )
+    _ = hands.main({".rudnik.toml": _settings(mains_red)})
+    _ = _git(env, *at, "fetch", "-q", "origin")
+    _ = _git(env, *at, "reset", "-q", "--hard", "origin/main")
+    sha = commit({"code.txt": "fifth\n"})
+    code, out, err = push(name)
+    assert code == 0, (code, out, err)
+    assert out == (
+        f"{name}: tests/test_a.py fail on main too\n{name}: main is now at {sha}\n"
+    ), out
+    assert main_at("main") == [sha]
+    _ = commit({"mine.txt": "red on the push alone\n"})
+    code, out, err = push(name)
+    assert (code, out) == (cli.EXIT_REFUSED, ""), (code, out, err)
+    assert all(word in err for word in ("the gate on", ": red", "nothing pushed")), err
+    assert main_at("main") == [sha]
+
     # The lock and the timeout are read, not walked: one push of a project at a time, a stalled git refused.
     pushed = _read_sources()["rudnik/verbs/push.py"]
     start = pushed.index("def _commit(")
@@ -166,6 +191,8 @@ def test_a_hand_commit_lands_on_main_only_through_a_green_gate_and_a_main_that_t
     assert "with conf.locked(folder):" in body, body
     assert "return _land(name, here, folder)" in body, body
     assert "except subprocess.TimeoutExpired" in body, body
+    # Push's own retry loop goes: order.commit's is the one (spec 381).
+    assert "range(order.ATTEMPTS)" not in pushed, pushed
 
     # README.md says it on the line it had, at the count main held.
     readme = (ROOT / "README.md").read_text(encoding="utf-8")

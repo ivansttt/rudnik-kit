@@ -1,0 +1,1 @@
+rudnik +2 every git through project.run and project.raw syncs its loose objects and refs

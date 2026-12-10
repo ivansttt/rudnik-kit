@@ -33,7 +33,6 @@ from rudnik.verbs.service import UNITS
 from rudnik.verbs.version import declared_version
 
 DOCTOR_SECONDS = 300
-GIT_SECONDS = 120
 INSTALL_SECONDS = 600
 SWITCH_SECONDS = 300
 PASS_SECONDS = 3600
@@ -103,6 +102,11 @@ def tick(_project: str) -> None:
     if stamp.exists() and 0 <= time.time() - stamp.stat().st_mtime < PASS_SECONDS:
         return
     _ = _guarded(in_loop=True, switch=sys.argv[1:2] == ["run"])
+
+
+def idle() -> None:
+    """The loop's pass on a box with no project yet (spec 384): `tick` reads no project."""
+    tick("")
 
 
 def _guarded(in_loop: bool, switch: bool = False, back: bool = False) -> int:
@@ -718,7 +722,15 @@ def _carried(checkout: Path) -> list[Path]:
 
 
 def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return _run(["git", "-C", str(checkout), *args], GIT_SECONDS, step=True)
+    """Git in checkout; one that cannot run or fails is no verdict."""
+    try:
+        done = project.run(checkout, *args)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise NotYet(f"git {args[0]} in {checkout}: {err}") from err
+    if done.returncode != 0:
+        said = cli.one_line(done.stderr) or f"exit {done.returncode}"
+        raise NotYet(f"git {args[0]} in {checkout}: {said}")
+    return done
 
 
 def _run(

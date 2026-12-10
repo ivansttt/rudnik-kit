@@ -71,15 +71,6 @@ def _body(line: str) -> tuple[str, str]:
     return body, line[len(body) :]
 
 
-def _decode(raw: bytes) -> str:
-    """Git's bytes as text that encodes back to the very same bytes, non-UTF-8 and carriage returns included."""
-    return raw.decode("utf-8", errors="surrogateescape")
-
-
-def _encode(text: str) -> bytes:
-    return text.encode("utf-8", errors="surrogateescape")
-
-
 class Order:
     """The lines of the order file, changed in place; any line of no known shape is kept as it is."""
 
@@ -218,17 +209,6 @@ class Order:
         raise ValueError(f"{ORDER} has no `next <n>` line")
 
 
-def _git(
-    repo: Path, *args: str, env: dict[str, str] | None = None, stdin: str | None = None
-) -> str:
-    done = project.raw(
-        repo, *args, env=env, stdin=None if stdin is None else _encode(stdin)
-    )
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]} in {repo}: {_decode(done.stderr).strip()}")
-    return _decode(done.stdout).strip()
-
-
 def _identity(repo: Path, base: Mapping[str, str]) -> dict[str, str]:
     """base, with `rudnik` at `localhost` where neither it nor the repository names one."""
     env = dict(base)
@@ -243,7 +223,7 @@ def _identity(repo: Path, base: Mapping[str, str]) -> dict[str, str]:
 def _reader(repo: Path, base: str) -> Callable[[str], str | None]:
     def read(path: str) -> str | None:
         done = project.raw(repo, "show", f"{base}:{path}")
-        return _decode(done.stdout) if done.returncode == 0 else None
+        return project.decode(done.stdout) if done.returncode == 0 else None
 
     return read
 
@@ -254,7 +234,7 @@ def _tree(repo: Path, base: str, files: dict[str, str]) -> str:
         if not path or "\0" in path:
             raise ValueError(f"git cannot hold the path {path!r}")
     blobs = [
-        _git(repo, "hash-object", "-w", "--stdin", stdin=text)
+        project.out(repo, "hash-object", "-w", "--stdin", stdin=text)
         for text in files.values()
     ]
     entries = "".join(
@@ -262,40 +242,45 @@ def _tree(repo: Path, base: str, files: dict[str, str]) -> str:
     )
     with tempfile.TemporaryDirectory() as scratch:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        _git(repo, "read-tree", base, env=env)
-        _git(repo, "update-index", "-z", "--index-info", env=env, stdin=entries)
-        return _git(repo, "write-tree", env=env)
+        project.out(repo, "read-tree", base, env=env)
+        project.out(repo, "update-index", "-z", "--index-info", env=env, stdin=entries)
+        return project.out(repo, "write-tree", env=env)
 
 
 def commit(
     repo: Path,
-    make: Callable[[Callable[[str], str | None]], dict[str, str] | None],
+    make: Callable[[Callable[[str], str | None]], dict[str, str] | str | None],
     message: str,
     remote_env: Mapping[str, str] | None = None,
 ) -> str | None:
     """Push make's files on top of origin/main, making them again on each newer main; the pushed sha, or None for no change.
+    A sha make returns is pushed as it is (spec 381).
 
     remote_env is git's environment for the fetch and the push (this process's when None)."""
     remote = dict(os.environ if remote_env is None else remote_env)
     env = _identity(repo, remote)
     for _ in range(ATTEMPTS):
         with conf.locked(repo):  # the clone's lock, as project.fetch takes it
-            _git(repo, "fetch", "-q", "origin", "main", env=remote)
-        base = _git(repo, "rev-parse", "origin/main")
+            project.out(repo, "fetch", "-q", "origin", "main", env=remote)
+        base = project.out(repo, "rev-parse", "origin/main")
         files = make(_reader(repo, base))
         if files is None:
             return None
-        tree = _tree(repo, base, files)
-        sha = _git(repo, "commit-tree", tree, "-p", base, "-m", message, env=env)
+        if isinstance(files, dict):
+            tree = _tree(repo, base, files)
+            files = project.out(
+                repo, "commit-tree", tree, "-p", base, "-m", message, env=env
+            )
+        sha = files
         to = f"{sha}:refs/heads/main"
         with conf.locked(repo):  # a push moves origin/main in the clone too
             pushed = project.raw(repo, "push", "--porcelain", "origin", to, env=remote)
             if pushed.returncode == 0:
-                _git(repo, "update-ref", "refs/remotes/origin/main", sha)
+                project.out(repo, "update-ref", "refs/remotes/origin/main", sha)
                 return sha
-        said = _decode(pushed.stdout)
+        said = project.decode(pushed.stdout)
         if not any(word in said for word in MOVED):
-            words = (_decode(pushed.stderr) or said).strip()
+            words = (project.decode(pushed.stderr) or said).strip()
             raise cli.Refused(f"git push from {repo}: {words}")
     raise Busy(f"main moved under each of {ATTEMPTS} pushes from {repo}")
 

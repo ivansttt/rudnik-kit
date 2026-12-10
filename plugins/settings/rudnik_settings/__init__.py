@@ -14,17 +14,15 @@ import subprocess
 import time
 from pathlib import Path
 
-from rudnik import conf, stops
+from rudnik import conf, project, stops
 
 EVERY_SECONDS = 600
-GIT_SECONDS = 120
 IGNORED = "/*\n!/.gitignore\n!/CLAUDE.md\n!/settings.json\n!/skills/\n!/agents/\n!/commands/\n*.local\n"
 # A token's shape, as the fleet kit's settings sync scans for it: Anthropic, GitHub, AWS keys, a private key, a login's token.
 SECRET = re.compile(
     r"sk-ant-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|AKIA[0-9A-Z]{16}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY|\"(accessToken|refreshToken)\"\s*:\s*\"[^\"]{20,}"
 )
-IDENTITY = ("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost")
 
 
 class Stop(Exception):
@@ -122,7 +120,7 @@ def _commit(home: Path) -> str:
             _ = _out(home, "reset", "-q")
             return f"settings: {where} holds a line that looks like a token; nothing committed or pushed"
     if staged:
-        _ = _out(home, *IDENTITY, "commit", "-q", "-m", f"{stops.BOX} {time.strftime('%Y-%m-%d %H:%M', time.gmtime())}")  # fmt: skip
+        _ = _out(home, "commit", "-q", "-m", f"{stops.BOX} {time.strftime('%Y-%m-%d %H:%M', time.gmtime())}")  # fmt: skip
     return ""
 
 
@@ -141,12 +139,12 @@ def _merge(home: Path) -> None:
         int(_out(home, "log", "-1", "--format=%ct", ref))
         for ref in ("HEAD", "origin/main")
     )
-    _ = _out(home, *IDENTITY, "merge", "-q", "--allow-unrelated-histories", "-X", "ours" if ours >= theirs else "theirs", "origin/main", "-m", "settings: merged, the newer wins")  # fmt: skip
+    _ = _out(home, "merge", "-q", "--allow-unrelated-histories", "-X", "ours" if ours >= theirs else "theirs", "origin/main", "-m", "settings: merged, the newer wins")  # fmt: skip
 
 
 def _git(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(["git", "-C", str(home), *args], capture_output=True, text=True, timeout=GIT_SECONDS, check=False)  # fmt: skip
+        return project.run(home, *args, env=project.IDENTITY)
     except (OSError, subprocess.SubprocessError) as err:
         raise Stop(f"git {args[0]} cannot run: {err}") from err
 

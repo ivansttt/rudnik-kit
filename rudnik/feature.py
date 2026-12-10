@@ -136,12 +136,6 @@ def records(project_name: str) -> list[dict[str, object]]:
     return found
 
 
-def _git(project_name: str, *args: str) -> None:
-    done = project.git(project_name, *args)
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]} for {project_name}: {done.stderr.strip()}")
-
-
 def start(project_name: str, spec: str, sha: str, claim: str) -> Feature:
     """The feature's folder, its bare repository with the branch <spec> at sha, and its first status."""
     f = Feature(project_name, spec)
@@ -149,8 +143,14 @@ def start(project_name: str, spec: str, sha: str, claim: str) -> Feature:
     try:
         for folder in (f.work, f.homes, f.deps / "build", f.deps / "gate"):
             folder.mkdir(parents=True)
-        _git(project_name, "init", "-q", "--bare", str(f.repo))
-        _git(project_name, "push", "-q", str(f.repo), f"{sha}:refs/heads/{spec}")
+        project.out(project.main(project_name), "init", "-q", "--bare", str(f.repo))
+        project.out(
+            project.main(project_name),
+            "push",
+            "-q",
+            str(f.repo),
+            f"{sha}:refs/heads/{spec}",
+        )
         status: Status = {
             "step": "building",
             "round": 0,

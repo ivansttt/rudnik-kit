@@ -4,28 +4,38 @@ import json
 import time
 import uuid
 
-from rudnik import stops
+from rudnik import project, stops
 
-from . import DONE, PART, ROOT, TAKEN, _git, _remote, _said
+from . import DONE, PART, ROOT, TAKEN, _remote, _said
 
 GATE_WORDS = ("green", "red", "cannot")
 
 
 def clear(name: str, claim: str) -> None:
     """Delete every part, taken and done ref of the claim on the remote in one pass, part refs first."""
-    listed = _git(name, "ls-remote", "origin", f"{ROOT}*").splitlines()
+    listed = project.out(
+        project.main(name), "ls-remote", "origin", f"{ROOT}*", env=project.env(name)
+    ).splitlines()
     refs = [line.partition("\t")[2] for line in listed]
     for kind in (PART, TAKEN, DONE):
         mine = [ref for ref in refs if ref.startswith(f"{kind}{claim}-")]
         if mine:
-            _ = _git(name, "push", "-q", "origin", "--delete", *mine)
+            _ = project.out(
+                project.main(name),
+                "push",
+                "-q",
+                "origin",
+                "--delete",
+                *mine,
+                env=project.env(name),
+            )
 
 
 def post(
     name: str, claim: str, merge: str, base: str, units_by_part: list[list[str]]
 ) -> dict[str, str]:
     """Push part refs `<claim>-1`, `<claim>-2`, ... on the merge, each a commit unique to this run; {x: part oid}."""
-    tree = _git(name, "rev-parse", f"{merge}^{{tree}}")
+    tree = project.out(project.main(name), "rev-parse", f"{merge}^{{tree}}")
     run = uuid.uuid4().hex
     posted: dict[str, str] = {}
     for n, units in enumerate(units_by_part, start=1):
@@ -37,10 +47,27 @@ def post(
             "at": int(time.time()),
             "run": run,
         }
-        posted[x] = _git(name, "commit-tree", tree, "-p", merge, "-m", json.dumps(said))
+        posted[x] = project.out(
+            project.main(name),
+            "commit-tree",
+            tree,
+            "-p",
+            merge,
+            "-m",
+            json.dumps(said),
+            env=project.IDENTITY,
+        )
     pushes = [f"{oid}:{PART}{x}" for x, oid in posted.items()]
     if pushes:
-        _ = _git(name, "push", "-q", "--force", "origin", *pushes)
+        _ = project.out(
+            project.main(name),
+            "push",
+            "-q",
+            "--force",
+            "origin",
+            *pushes,
+            env=project.env(name),
+        )
     return posted
 
 

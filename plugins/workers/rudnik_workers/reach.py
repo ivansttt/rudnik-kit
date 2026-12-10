@@ -14,10 +14,9 @@ reading hides.
 """
 
 import ast
-import subprocess
 from collections import defaultdict
 from fnmatch import fnmatch
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from rudnik import project
 
@@ -135,16 +134,8 @@ def _names(path: str) -> set[str]:
 
 def _sources(repo: str, merge: str, paths: list[str]) -> dict[str, str] | None:
     """Each path's text at merge, read in one `git cat-file --batch`; None when git fails."""
-    asked = "".join(f"{merge}:{path}\n" for path in paths).encode(
-        errors="surrogateescape"
-    )
-    done = subprocess.run(
-        ["git", "-C", repo, "cat-file", "--batch"],
-        input=asked,
-        capture_output=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
-    )
+    asked = project.encode("".join(f"{merge}:{path}\n" for path in paths))
+    done = project.raw(Path(repo), "cat-file", "--batch", stdin=asked)
     if done.returncode != 0:
         return None
     out, at = done.stdout, 0

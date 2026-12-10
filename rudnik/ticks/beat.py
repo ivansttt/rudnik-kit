@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from rudnik import cli, conf, feature, order, project, stops
+from rudnik import conf, feature, order, project, stops
 
 BEATS = "refs/rudnik/beat/"
 ID_FILE = "beat-id"
@@ -64,13 +64,6 @@ def _held(name: str) -> set[str]:
     return set(claims.values())
 
 
-def _git(name: str, *args: str, identity: bool = False) -> str:
-    done = project.git(name, *args, identity=identity)
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]} for {name}: {done.stderr.strip()}")
-    return done.stdout.strip()
-
-
 def _beat(name: str, claims: set[str]) -> None:
     """Force-push this home's beat when its claims changed or its last beat is a minute old; under the last beat's
     lock, so two ticks of one home judge and push one after the other."""
@@ -96,17 +89,40 @@ def _beat_if_due(name: str, claims: set[str], last_path: Path) -> None:
     message = json.dumps(
         {"box": stops.BOX, "id": made, "at": int(now), "claims": sorted(claims)}
     )
-    sha = _git(name, "commit-tree", "origin/main^{tree}", "-m", message, identity=True)
-    _ = _git(
-        name, "push", "-q", "--force", "origin", f"{sha}:{BEATS}{stops.BOX}-{made}"
+    sha = project.out(
+        project.main(name),
+        "commit-tree",
+        "origin/main^{tree}",
+        "-m",
+        message,
+        env=project.IDENTITY,
+    )
+    _ = project.out(
+        project.main(name),
+        "push",
+        "-q",
+        "--force",
+        "origin",
+        f"{sha}:{BEATS}{stops.BOX}-{made}",
+        env=project.env(name),
     )
     conf.write_atomic(last_path, message + "\n")
 
 
 def _beats(name: str) -> list[conf.Table]:
     """Every beat on the remote, a message that is not one skipped; a beat ahead of this clock says so."""
-    _ = _git(name, "fetch", "-q", "--prune", "origin", f"+{BEATS}*:{BEATS}*")
-    listed = _git(name, "for-each-ref", "--format=%(contents:subject)", BEATS)
+    _ = project.out(
+        project.main(name),
+        "fetch",
+        "-q",
+        "--prune",
+        "origin",
+        f"+{BEATS}*:{BEATS}*",
+        env=project.env(name),
+    )
+    listed = project.out(
+        project.main(name), "for-each-ref", "--format=%(contents:subject)", BEATS
+    )
     now = time.time()
     found: list[conf.Table] = []
     for line in listed.splitlines():

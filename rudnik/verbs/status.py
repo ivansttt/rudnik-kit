@@ -150,6 +150,8 @@ def _project(name: str, orders: dict[str, Specs], board: Seats) -> None:
     kinds = {each: _kind(words, statuses.get(each)) for each, words in specs.items()}
     of = {kind: [each for each in specs if kinds[each] == kind] for kind in COUNTED}
     print(f"{name}: {', '.join(f'{len(of[kind])} {kind}' for kind in COUNTED)}")
+    if red := _main_red(name):
+        print(f"  {red}")
     for each in of["stopped"]:
         retry = _retry(name, each, orders)
         print(f"  {each}  {_stop(specs[each], statuses.get(each))}  {retry}")
@@ -164,6 +166,21 @@ def _project(name: str, orders: dict[str, Specs], board: Seats) -> None:
         print(f"  {each}  ready, {_not_started(name, each, specs, read)}")
     for each in of["landed"][-SHOWN:]:
         print(f"  {each}  {' '.join(specs[each])}")
+
+
+def _main_red(name: str) -> str:
+    """The red main the newest green gate carried, else empty (spec 383)."""
+    green = [
+        r
+        for r in feature.records(name)
+        if (r["kind"], r.get("verdict")) == ("gate", "green")
+    ]
+    units = green[-1].get("main_red") if green else None
+    if not isinstance(units, list) or not units:
+        return ""
+    return (
+        f"main is red at {str(green[-1].get('main'))[:12]}: {' '.join(map(str, units))}"
+    )
 
 
 def _retry(name: str, each: str, orders: dict[str, Specs]) -> str:

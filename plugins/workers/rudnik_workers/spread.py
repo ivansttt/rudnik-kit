@@ -3,7 +3,6 @@
 Busy or silent boxes make the gate slower, never skip units: every part no box answers in time runs on the asking box."""
 
 import re
-import subprocess
 import time
 from collections.abc import Callable, Sequence
 from fnmatch import fnmatch
@@ -123,15 +122,8 @@ def _paths(repo: Path, merge: str) -> list[str]:
 
 def _git_in(repo: Path, *args: str) -> str | None:
     """Git's output in repo, its bytes that are no UTF-8 kept as surrogates (no unit then); None when git fails."""
-    done = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        check=False,
-        timeout=project.GIT_TIMEOUT_SECONDS,
-    )
-    return (
-        done.stdout.decode(errors="surrogateescape") if done.returncode == 0 else None
-    )
+    done = project.raw(repo, *args)
+    return project.decode(done.stdout) if done.returncode == 0 else None
 
 
 def _spread(

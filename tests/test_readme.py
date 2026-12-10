@@ -542,8 +542,26 @@ def test_the_readmes_board_row_gives_three_ways_in_and_what_web_push_needs() -> 
     """Spec 373: the board's one Plug-ins row gives the three ways to its page, over SSH, on a company network (its own
     cert or one rudnik makes from the company CA, then `--pair`) and on a tailnet, and what Web Push needs; it no longer
     says the board listens on 127.0.0.1 only. The README gains no line, no Plug-ins span pastes `[table] key = value`,
-    and the README and the tests that name the board's company names pass the privacy check."""
-    lines = README.read_text(encoding="utf-8").splitlines()
+    and the README and the tests that name the board's company names pass the privacy check.
+
+    Spec 386: the README says how a company box is set up, as one run of sentences, `**A company box**:`, naming in the
+    order the installer runs them the token in `keys.env`, the local model under `[seats.local]`, the install with
+    `--join`, the board on the company's name (`[board] listen`) and `rudnik doctor` last."""
+    text = README.read_text(encoding="utf-8")
+    company = text.find("**A company box**:")
+    assert company >= 0, "the README has no **A company box**: sentences"
+    at = company
+    for needle in (
+        "keys.env",
+        "[seats.local]",
+        "--join",
+        "[board] listen",
+        "rudnik doctor",
+    ):
+        found = text.find(needle, at)
+        assert found >= 0, (needle, text[company : company + 1200])
+        at = found + len(needle)
+    lines = text.splitlines()
     bound = re.search(
         r"^README_MAX_LINES = (\d+)$",
         (HERE / "test_creds.py").read_text(encoding="utf-8"),

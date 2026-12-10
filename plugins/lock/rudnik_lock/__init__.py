@@ -7,7 +7,6 @@ import ast
 import hashlib
 import json
 import shutil
-import subprocess
 import sys
 import time
 from collections import Counter
@@ -277,7 +276,12 @@ def _claim(name: str, each: str, clone: Path) -> str | None:
     claim, ref = _run(name, clone, "commit-tree", empty, "-m", said), f"{LOCKING}{each}"
     if _push(name, clone, f"--force-with-lease={ref}:", f"{claim}:{ref}"):
         return claim
-    if _git(name, clone, "fetch", "-q", "--no-tags", "origin", ref).returncode != 0:
+    if (
+        project.run(
+            clone, "fetch", "-q", "--no-tags", "origin", ref, env=project.env(name)
+        ).returncode
+        != 0
+    ):
         return None
     other = _run(name, clone, "rev-parse", "FETCH_HEAD")
     # A claim is a commit made as it was pushed, so its commit time is when it started.
@@ -541,23 +545,21 @@ def _refuse(name: str, each: str, line: str) -> None:
 
 def _push(name: str, clone: Path, *args: str) -> bool:
     """Whether the push to the remote went through; a lease rejected is False."""
-    return _git(name, clone, "push", "-q", "origin", *args).returncode == 0
+    return (
+        project.run(
+            clone, "push", "-q", "origin", *args, env=project.env(name)
+        ).returncode
+        == 0
+    )
 
 
 def _run(name: str, where: Path | None, *args: str, stdin: str | None = None) -> str:
     """Git's output; _Wait when git failed, as a check that could not run."""
-    done = _git(name, where, *args, stdin=stdin)
+    env = project.env(name) | project.IDENTITY
+    done = project.run(where, *args, env=env, stdin=stdin)
     if done.returncode != 0:
         raise _Wait(f"git {args[0]} in {where}: {cli.one_line(done.stderr)}")
     return done.stdout.strip()
-
-
-def _git(
-    name: str, where: Path | None, *args: str, stdin: str | None = None
-) -> subprocess.CompletedProcess[str]:
-    return project.run(
-        where, *args, env=project.env(name) | project.IDENTITY, stdin=stdin
-    )
 
 
 def _say(name: str, text: str) -> None:

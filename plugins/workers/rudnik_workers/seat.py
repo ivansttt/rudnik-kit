@@ -1,6 +1,7 @@
 """Seats of one vendor (spec 106): `rudnik seat add <vendor> <name>` names a second login, `remove <name>` takes it out."""
 
 import re
+import tomllib
 
 from rudnik import cli, conf, route, seats, vendors
 
@@ -15,15 +16,6 @@ def _table(table: conf.Table, name: str) -> conf.Table:
     return inner if conf.is_table(inner) else {}
 
 
-def _after(names: list[str], vendor: str, name: str) -> list[str]:
-    """names with name right after vendor."""
-    return [
-        n
-        for listed in names
-        for n in ([listed, name] if listed == vendor else [listed])
-    ]
-
-
 def _seat_table(vendor: str, name: str) -> conf.Table:
     """The vendor's table as a seat of its own: its own key variable, the marker, and the usual name for a token."""
     table = seats.table()
@@ -32,6 +24,10 @@ def _seat_table(vendor: str, name: str) -> conf.Table:
     if not NAME.fullmatch(name) or name in table:
         raise cli.Refused(f"{name!r} is in use or not a seat name like claude-2")
     entry = _table(table, vendor)
+    if MARKER in entry:
+        raise cli.Refused(
+            f"{vendor} is a seat of {entry[MARKER]}; run `rudnik seat add {entry[MARKER]} <name>`"
+        )
     login = _table(entry, "login")
     kind = login.get("kind")
     if kind == "file":
@@ -52,12 +48,6 @@ def add(vendor: str, name: str) -> int:
         seat = _seat_table(vendor, name)
         mine = conf.mine()
         mine["vendors"] = _table(mine, "vendors") | {name: seat}
-        roles = {
-            role: _after(names, vendor, name)
-            for role, names in route.load_ranks().items()
-            if vendor in names
-        }
-        mine["roles"] = _table(mine, "roles") | roles
         conf.write_atomic(conf.mine_path(), conf.dump(mine))
     login = _table(seat, "login")
     print(login.get("make"))
@@ -73,9 +63,12 @@ def remove(name: str) -> int:
             raise cli.Refused(f"{name!r} is not a seat `rudnik seat add` made")
         del listed[name]
         roles = _table(mine, "roles")
-        for role, names in roles.items():
+        shipped = tomllib.loads(route.SHIPPED.read_text(encoding="utf-8"))
+        for role, names in list(roles.items()):
             if isinstance(names, list) and name in names:
                 roles[role] = [n for n in names if n != name]  # pyright: ignore[reportUnknownVariableType]
+                if roles[role] == shipped.get(role):
+                    del roles[role]
         conf.write_atomic(conf.mine_path(), conf.dump(mine))
     print(f"removed seat {name}")
     return 0

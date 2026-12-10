@@ -40,13 +40,6 @@ def _planned(path: Path) -> dict[str, object]:
     return {"id": path.stem, "slug": path.stem, "needs": needs, "text": body}
 
 
-def _out(name: str, *args: str, identity: bool = False) -> str:
-    done = project.git(name, *args, identity=identity)
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]}: {cli.one_line(done.stderr.strip())}")
-    return done.stdout.strip()
-
-
 def _landing(name: str, sha: str, mine: set[str], base: str, main: str) -> str:
     """sha, or sha merged with main when what main gained since base touches none of mine, sha's paths."""
     if main == base:
@@ -55,8 +48,17 @@ def _landing(name: str, sha: str, mine: set[str], base: str, main: str) -> str:
     if merged.returncode or mine & set(_paths(name, base, main)):
         raise cli.Refused(f"{name}: main moved onto a file {sha[:12]} changes: pull")
     tree, message = merged.stdout.split("\n", 1)[0], f"Merge main into {sha[:12]}"
-    return _out(
-        name, "commit-tree", tree, "-p", main, "-p", sha, "-m", message, identity=True
+    return project.out(
+        project.main(name),
+        "commit-tree",
+        tree,
+        "-p",
+        main,
+        "-p",
+        sha,
+        "-m",
+        message,
+        env=project.IDENTITY,
     )
 
 
@@ -93,36 +95,55 @@ def _commit(name: str, here: Path) -> int:
 def _land(name: str, here: Path, folder: Path) -> int:
     """Here's HEAD gated once, merged with main, pushed only while main takes it."""
     project.fetch(name)
-    _ = _out(name, "fetch", "-q", str(here.resolve()), f"+HEAD:{HELD}")
-    sha = _out(name, "rev-parse", HELD)
+    _ = project.out(
+        project.main(name),
+        "fetch",
+        "-q",
+        str(here.resolve()),
+        f"+HEAD:{HELD}",
+        env=project.env(name),
+    )
+    sha = project.out(project.main(name), "rev-parse", HELD)
     done = project.git(name, "merge-base", "origin/main", sha)
-    base, line = done.stdout.strip(), ""
+    base = done.stdout.strip()
     if done.returncode:
         raise cli.Refused(f"{name}: {here} holds no clone of {name}")
     mine = set(_paths(name, base, sha))
     if any(p.startswith(("specs/", '"specs/')) for p in mine):
         raise cli.Refused(f"{sha[:12]} changes specs/: push a spec as <file.md>")
-    for _ in range(order.ATTEMPTS):
-        main = _out(name, "rev-parse", "origin/main")
+    said: list[tuple[str, gate.Record]] = []
+
+    def make(_: object) -> str | None:
+        main = project.out(project.main(name), "rev-parse", "origin/main")
         if project.git(name, "merge-base", "--is-ancestor", sha, main).returncode == 0:
             print(f"{name}: main holds {sha[:12]} already")
-            return 0
+            return None
         landing = _landing(name, sha, mine, base, main)
-        line = line or gate.check(name, project.main(name), landing, main, folder)
-        if line != "green":
-            sys.stderr.write(f"rudnik: {name}: the gate on {sha[:12]}: {line}\n")
+        if not said:
+            at = (
+                folder / "tree",
+                folder / "deps",
+                folder / "setup.log",
+                folder / gate.LOG,
+            )
+            try:
+                said.append(gate.judged(name, project.main(name), main, landing, at))
+            finally:
+                gate._remove(folder / "tree")  # pyright: ignore[reportPrivateUsage]
+        if said[0][0] != "green":
+            _ = sys.stderr.write(
+                f"rudnik: {name}: the gate on {sha[:12]}: {said[0][0]}\n"
+            )
             raise cli.Refused(f"{name}: not green on {sha[:12]}; nothing pushed")
-        to = f"{landing}:refs/heads/main"
-        with conf.locked(project.main(name)):  # a push moves origin/main too
-            pushed = project.git(name, "push", "--porcelain", "origin", to)
-            if pushed.returncode == 0:
-                _ = _out(name, "update-ref", "refs/remotes/origin/main", landing)
-                print(f"{name}: main is now at {landing}")
-                return 0
-        if not any(word in pushed.stdout for word in order.MOVED):
-            raise cli.Refused(f"git push: {cli.one_line(pushed.stderr.strip())}")
-        project.fetch(name)
-    raise order.Busy(f"{name}: main moved under each of {order.ATTEMPTS} pushes")
+        return landing
+
+    landed = order.commit(project.main(name), make, "", project.env(name))
+    if landed is not None:
+        units = said[0][1].get("main_red")
+        if isinstance(units, list):
+            print(f"{name}: {' '.join(map(str, units))} fail on main too")  # pyright: ignore[reportUnknownArgumentType]
+        print(f"{name}: main is now at {landed}")
+    return 0
 
 
 def _here(here: Path) -> list[str]:

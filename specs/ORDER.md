@@ -1,4 +1,4 @@
-next 379
+next 389
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -374,3 +374,12 @@ next 379
 377-the-tree-names-no-trial-word-so-a-box-proves-the-next-release landed b0f4ca16b7f6
 378-init-keeps-the-local-models-memory-out-of-the-build-limits landed 738a24538f26
 379-release-0-4-1 landed 6c72b276bed2
+380-a-hard-reboot-empties-no-git-file landed 63c8cdeba9e1
+381-a-hand-push-is-judged-as-a-feature-is landed 66e416791299
+382-git-is-run-in-one-place landed 2e05c64d5c36
+383-a-carried-red-main-is-said landed 1e622af6dc45
+384-a-box-with-no-project-still-takes-releases landed 72dbcbc597dd
+385-seat-add-keeps-no-copy-of-the-role-ranks landed 3dddbbd85b30
+386-the-readme-says-how-a-company-box-is-set-up landed 514897c99d75
+387-release-0-4-2 landed 8b82062443d3
+388-spec-386-names-no-trial-word-so-a-box-proves-0-4-2 landed f2560d6fa794

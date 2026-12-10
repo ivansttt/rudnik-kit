@@ -116,12 +116,20 @@ def tick(name: str) -> None:
     card["paused"] = take.paused()
     card["tools"] = tools.here()  # the CLIs' versions (spec 290)
     card["landed"] = _landed(name)
-    sha = _git(
-        name,
-        *("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost"),
+    sha = project.out(
+        project.main(name),
         *("commit-tree", EMPTY_TREE, "-m", json.dumps(card)),
+        env=project.IDENTITY,
     )
-    _ = _git(name, "push", "-q", "--force", "origin", f"{sha}:{CARDS}{card_name()}")
+    _ = project.out(
+        project.main(name),
+        "push",
+        "-q",
+        "--force",
+        "origin",
+        f"{sha}:{CARDS}{card_name()}",
+        env=project.env(name),
+    )
     share(name, CARDS, card, now)
     # The step logs and stops follow the card, when `[board] logs` is true (spec 332).
     ship.ship(name, card_name())
@@ -147,13 +155,6 @@ def _made_once(path: Path, size: int) -> str:
         made = secrets.token_hex(size)
         conf.write_atomic(path, made + "\n")
     return made
-
-
-def _git(name: str, *args: str) -> str:
-    done = project.git(name, *args)
-    if done.returncode != 0:
-        raise cli.Refused(f"board: no card for {name}: {done.stderr.strip()}")
-    return done.stdout.strip()
 
 
 def _machine() -> conf.Table:
@@ -292,14 +293,31 @@ def entry(name: str) -> conf.Table:
     # --prune drops a card ref the remote no longer has: the board shows only what the remote holds.
     with conf.locked(project.main(name)):
         main = "+refs/heads/main:refs/remotes/origin/main"
-        _ = _git(name, "fetch", "-q", "--prune", "origin", main, f"+{CARDS}*:{CARDS}*")
+        _ = project.out(
+            project.main(name),
+            "fetch",
+            "-q",
+            "--prune",
+            "origin",
+            main,
+            f"+{CARDS}*:{CARDS}*",
+            env=project.env(name),
+        )
     lines = order.read(project.main(name))
     specs = lines.specs()
     withdrawn = {spec for spec, words in specs.items() if words == ["withdrawn"]}
     # No PLAN.md is a plan of no lines; a PLAN.md that cannot be read is a failed read, so the entry goes stale.
-    planned = _git(name, "ls-tree", "--name-only", "origin/main", plan.PLAN)
-    text = _git(name, "show", f"origin/main:{plan.PLAN}") if planned else ""
-    listed = _git(name, "for-each-ref", "--format=%(contents:subject)", CARDS)
+    planned = project.out(
+        project.main(name), "ls-tree", "--name-only", "origin/main", plan.PLAN
+    )
+    text = (
+        project.out(project.main(name), "show", f"origin/main:{plan.PLAN}")
+        if planned
+        else ""
+    )
+    listed = project.out(
+        project.main(name), "for-each-ref", "--format=%(contents:subject)", CARDS
+    )
     cards = [card for card in map(_card, listed.splitlines()) if card is not None]
     cards.sort(key=lambda card: -(_seconds(card.get("at")) or 0))
     now = time.time()

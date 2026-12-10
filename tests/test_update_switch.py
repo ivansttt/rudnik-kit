@@ -37,6 +37,7 @@ from test_update_release import (  # pyright: ignore[reportImplicitRelativeImpor
 )
 
 from rudnik import cli
+from rudnik import project as rudnik_project
 
 PROJECT = "demo"
 FEATURE = "7-busy"
@@ -161,12 +162,25 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
 
     # v0.2.0 deleted from origin, the checkout and the work clone: origin carries no tag above v0.1.0. With the box idle,
     # `rudnik update` and a loop tick each log `none` and switch nothing: no uv call, no doctor run, no execv or _exit.
-    project(busy=False)
     _ = box.git(box.origin, "tag", "-d", "v0.2.0")
     for clone in (box.checkout, box.work):
         if box.git(clone, "tag", "-l", "v0.2.0"):
             _ = box.git(clone, "tag", "-d", "v0.2.0")
     assert "v0.2.0" not in box.git(box.checkout, "ls-remote", "--tags", "origin")
+
+    # Spec 384: with no project under the state folder, `rudnik run --once` still starts the update pass: its stamp exists.
+    stamp = box.updates / "stamp"
+    assert not stamp.exists()
+    _ = capsys.readouterr()
+    with box.use():
+        assert rudnik_project.projects() == []
+        code = cli.main(["run", "--once"])
+    said = capsys.readouterr()
+    assert code == 0, said
+    assert stamp.exists(), f"no update pass without a project: {said.out + said.err}"
+    assert execs == [] and exits == [], said
+
+    project(busy=False)
     code, said = box.update(capsys)
     assert code == 0, said
     assert "v0.1.0 is the newest" in said, said
@@ -341,6 +355,16 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
 
+COMPANY = """## 0.4.2 — 10 Dec 2026
+
+- A box with no project yet still takes releases: the loop runs the update pass before the first `rudnik add`.
+- `rudnik seat add` writes only the seat, so a box with a second seat still gets the role ranks a later release ships.
+- The README's **A company box** says in order what a box on a company network needs, from the token to the board.
+- `rudnik status` says when main is red and the newest green gate carried it.
+- A push made by hand to main is judged as a feature's is.
+- A power loss no longer leaves an empty git file in the kit's clones.
+"""
+
 FIXES = """## 0.4.1 — 2 Dec 2026
 
 - A box proves the next release: the tree names no word its own privacy test refuses, so `rudnik update` no longer
@@ -446,6 +470,7 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
     Spec 304: the kit says 0.2.2, whose section opens CHANGELOG.md above 0.2.1's unchanged one. Spec 364: the kit says 0.3.0,
     whose section opens CHANGELOG.md above 0.2.2's unchanged one. Spec 375: the kit says 0.4.0, whose section opens
     CHANGELOG.md above 0.3.0's unchanged one. Spec 379: the kit says 0.4.1, whose section opens CHANGELOG.md above 0.4.0's
+    unchanged one. Spec 387: the kit says 0.4.2, whose section opens CHANGELOG.md above 0.4.1's
     unchanged one."""
     version = subprocess.run(
         [
@@ -459,17 +484,19 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.4.1\n", version
+    assert version == "0.4.2\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.4.1 — 2 Dec 2026", changelog
+    assert changelog.splitlines()[2] == "## 0.4.2 — 10 Dec 2026", changelog
     assert (
         changelog
-        == f"# Changelog\n\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
+        == f"# Changelog\n\n{COMPANY}\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
     ), changelog
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    company = [line for line in COMPANY.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.4.2") == company
     fixes = [line for line in FIXES.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.4.1") == fixes
     network = [line for line in NETWORK.splitlines()[1:] if line.strip()]

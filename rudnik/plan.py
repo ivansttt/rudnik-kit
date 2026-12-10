@@ -204,12 +204,6 @@ def _prompt(
     )
 
 
-def _git(cwd: Path, *args: str) -> None:
-    done = project.run(cwd, *args)
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]} in {cwd}: {done.stderr.strip()}")
-
-
 def _ask(name: str, prompt: str, check: role.Check) -> role.Result:
     """The plan role asked in a read sandbox on a scratch clone of main as last fetched."""
     scratch = conf.state_dir() / name / "plan"
@@ -217,9 +211,11 @@ def _ask(name: str, prompt: str, check: role.Check) -> role.Result:
     with tempfile.TemporaryDirectory(dir=scratch) as folder:
         tree, homes = Path(folder) / "tree", Path(folder) / "homes"
         homes.mkdir()
-        _git(Path(folder), "init", "-q", str(tree))
-        _git(tree, "fetch", "-q", str(project.main(name)), "refs/remotes/origin/main")
-        _git(tree, "checkout", "-q", "--detach", "FETCH_HEAD")
+        project.out(Path(folder), "init", "-q", str(tree))
+        project.out(
+            tree, "fetch", "-q", str(project.main(name)), "refs/remotes/origin/main"
+        )
+        project.out(tree, "checkout", "-q", "--detach", "FETCH_HEAD")
         box = creds.box(tree, "read", homes, "plan")
         return role.ask("plan", prompt, cwd=tree, check=check, box=box, sessions={})
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2 — 10 Dec 2026
+
+- A box with no project yet still takes releases: the loop runs the update pass before the first `rudnik add`.
+- `rudnik seat add` writes only the seat, so a box with a second seat still gets the role ranks a later release ships.
+- The README's **A company box** says in order what a box on a company network needs, from the token to the board.
+- `rudnik status` says when main is red and the newest green gate carried it.
+- A push made by hand to main is judged as a feature's is.
+- A power loss no longer leaves an empty git file in the kit's clones.
+
 ## 0.4.1 — 2 Dec 2026
 
 - A box proves the next release: the tree names no word its own privacy test refuses, so `rudnik update` no longer

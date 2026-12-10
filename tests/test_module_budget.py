@@ -272,3 +272,177 @@ def test_the_core_imports_one_way_and_the_ledger_owns_its_codes(tmp_path: Path) 
         if row.startswith("- Wait for a long job in one call")
     )
     assert "tests/grants/<spec>.txt" in guide[wait + 1], guide[wait + 1]
+
+
+# Spec 382: git is run by rudnik/project.py alone. Each exception is a (module, name) a git argv is bound to, and why.
+GIT_EXCEPTIONS = {
+    # It asks whether git is there at all, before any project.run could be trusted to find it.
+    ("rudnik/verbs/doctor.py", "GIT_ASK"),
+}
+
+
+def _git_runs(root: Path) -> list[str]:
+    """Each call of subprocess.run or subprocess.Popen under root/rudnik and root/plugins whose first argument is a list
+    beginning "git", written there or bound to a name in the module, outside rudnik/project.py: "<module>:<line>"."""
+    found: list[str] = []
+    for path in sorted(
+        p for top in ("rudnik", "plugins") for p in (root / top).rglob("*.py")
+    ):
+        module = path.relative_to(root).as_posix()
+        if module == "rudnik/project.py":
+            continue
+        tree = ast.parse(path.read_bytes())
+
+        def git(node: ast.expr) -> bool:
+            return (
+                isinstance(node, ast.List)
+                and bool(node.elts)
+                and isinstance(node.elts[0], ast.Constant)
+                and node.elts[0].value == "git"
+            )
+
+        bound = {
+            t.id
+            for n in ast.walk(tree)
+            if isinstance(n, (ast.Assign, ast.AnnAssign))
+            and n.value is not None
+            and git(n.value)
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+            if isinstance(t, ast.Name)
+        }
+        for call in ast.walk(tree):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "subprocess"
+                and call.func.attr in ("run", "Popen")
+                and call.args
+            ):
+                continue
+            first = call.args[0]
+            name = first.id if isinstance(first, ast.Name) else ""
+            if git(first) or (name in bound and (module, name) not in GIT_EXCEPTIONS):
+                found.append(f"{module}:{call.lineno}")
+    return found
+
+
+def _identities(root: Path) -> list[str]:
+    """Files under root/rudnik and root/plugins that write the kit's identity as git config of their own."""
+    return sorted(
+        p.relative_to(root).as_posix()
+        for top in ("rudnik", "plugins")
+        for p in (root / top).rglob("*")
+        if p.is_file()
+        and "__pycache__" not in p.parts
+        and b"user.name=rudnik" in p.read_bytes()
+    )
+
+
+def test_git_is_run_by_project_alone(tmp_path: Path) -> None:
+    # The walk sees a git list written in the call or bound to a name first, in rudnik/ and plugins/ alike, and lets by
+    # project.py, a named exception, a list that is not git's and a git list handed to something else.
+    (tmp_path / "rudnik" / "verbs").mkdir(parents=True)
+    plug = tmp_path / "plugins" / "x" / "rudnik_x"
+    plug.mkdir(parents=True)
+    _ = (tmp_path / "rudnik" / "project.py").write_text(
+        'import subprocess\nsubprocess.run(["git", "status"])\n'
+    )
+    _ = (tmp_path / "rudnik" / "verbs" / "doctor.py").write_text(
+        'import subprocess\nGIT_ASK = ["git", "--version"]\nsubprocess.run(GIT_ASK)\n'
+    )
+    _ = (tmp_path / "rudnik" / "a.py").write_text("""import subprocess
+subprocess.run(["ls", "git"])
+print(["git", "log"])
+subprocess.run(["git", "-C", ".", "log"], check=False)
+""")
+    _ = (plug / "__init__.py").write_text("""import subprocess
+def f():
+    argv = ["git", "-c", "user.name=rudnik", "commit"]
+    return subprocess.Popen(argv)
+""")
+    assert _git_runs(tmp_path) == ["plugins/x/rudnik_x/__init__.py:4", "rudnik/a.py:4"]
+    assert _identities(tmp_path) == ["plugins/x/rudnik_x/__init__.py"]
+
+    # The kit itself: project.run, project.raw and project.out are its git, and project.IDENTITY its one identity.
+    runs, identities = _git_runs(ROOT), _identities(ROOT)
+    print(f"git run outside rudnik/project.py: {runs}")
+    print(f"user.name=rudnik written in: {identities}")
+    assert runs == [], runs
+    assert identities == [], identities
+
+
+GIT_CALLS = {f"project.{verb}" for verb in ("out", "run", "raw", "git")}
+
+
+def _forwards(call: ast.AST, varargs: str) -> bool:
+    """Whether call is project.out, run, raw or git of where and *varargs alone, with no keyword but env or stdin."""
+    return (
+        isinstance(call, ast.Call)
+        and ast.unparse(call.func) in GIT_CALLS
+        and len(call.args) == 2
+        and ast.unparse(call.args[1]) == f"*{varargs}"
+        and {k.arg for k in call.keywords} <= {"env", "stdin"}
+    )
+
+
+def _wraps(fn: ast.FunctionDef) -> bool:
+    """Whether fn is private and hands its *args on to git and adds nothing: it only returns that call, or it is
+    project.out written again (refuses with cli.Refused, returns the output stripped)."""
+    if not fn.name.startswith("_") or fn.args.vararg is None:
+        return False
+    rest = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+    said = [
+        ast.unparse(n) for n in ast.walk(fn) if isinstance(n, (ast.Raise, ast.Return))
+    ]
+    forwards = [n for n in ast.walk(fn) if _forwards(n, fn.args.vararg.arg)]
+    only = len(rest) == 1 and getattr(rest[0], "value", None) in forwards
+    again = any(s.startswith("raise cli.Refused(") for s in said) and any(
+        s.startswith("return ") and s.endswith(".strip()") for s in said
+    )
+    return bool(forwards) and (only or again)
+
+
+def _git_wrappers(root: Path) -> list[str]:
+    """Each private git wrapper (_wraps) under root/rudnik and root/plugins, outside rudnik/project.py:
+    "<module>:<name>"."""
+    modules = {
+        p.relative_to(root).as_posix(): p
+        for top in ("rudnik", "plugins")
+        for p in (root / top).rglob("*.py")
+    }
+    return [
+        f"{module}:{fn.name}"
+        for module, path in sorted(modules.items())
+        if module != "rudnik/project.py"
+        for fn in ast.walk(ast.parse(path.read_bytes()))
+        if isinstance(fn, ast.FunctionDef) and _wraps(fn)
+    ]
+
+
+def test_no_private_git_wrapper_stands_in_for_project_out(tmp_path: Path) -> None:
+    # The walk sees a bare forward and project.out written again, and lets by a wrapper that adds something of its own.
+    (tmp_path / "rudnik").mkdir()
+    _ = (tmp_path / "rudnik" / "a.py").write_text('''from rudnik import cli, project
+def _git(name, *args):
+    """Forwards."""
+    return project.out(project.main(name), *args, env=project.env(name))
+def _again(where, *args):
+    done = project.run(where, *args)
+    if done.returncode != 0:
+        raise cli.Refused("git")
+    return done.stdout.strip()
+def _bare(where, *args):
+    return project.raw(where, "--git-dir", "x", *args).stdout
+def _other(where, *args):
+    done = project.run(where, *args)
+    if done.returncode != 0:
+        raise ValueError(done.stderr)
+    return done.stdout.strip()
+''')
+    assert _git_wrappers(tmp_path) == ["rudnik/a.py:_git", "rudnik/a.py:_again"]
+
+    # The kit: its callers call project.out themselves (spec 382).
+    wrappers = _git_wrappers(ROOT)
+    print(f"private git wrappers: {wrappers}")
+    assert wrappers == [], wrappers

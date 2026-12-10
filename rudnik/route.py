@@ -30,14 +30,28 @@ class Choice(NamedTuple):
 
 
 def load_ranks() -> dict[str, list[str]]:
-    """The shipped rankings, each list replaced whole by the user's `[roles]` table."""
+    """The shipped rankings, each list replaced whole by the user's `[roles]` table; each seat with `seat_of` goes
+    right after its vendor in every list that names the vendor and not the seat, oldest seat first (spec 385)."""
     with SHIPPED.open("rb") as handle:
         shipped = tomllib.load(handle)
-    mine = conf.load().get("roles", {})
+    loaded = conf.load()
+    mine = loaded.get("roles", {})
     if not conf.is_table(mine):
         raise ValueError(f"{conf.mine_path()}: [roles] is not a table")
-    merged = {**shipped, **mine}
-    return {role: _names(role, names) for role, names in merged.items()}
+    listed = loaded.get("vendors", {})
+    seats_of: dict[str, list[str]] = {}
+    for seat, table in listed.items() if conf.is_table(listed) else ():
+        if conf.is_table(table) and isinstance(of := table.get("seat_of"), str):
+            seats_of.setdefault(of, []).append(seat)
+    ranks = {role: _names(role, names) for role, names in {**shipped, **mine}.items()}
+    return {
+        role: [
+            n
+            for name in names
+            for n in (name, *(s for s in seats_of.get(name, ()) if s not in names))
+        ]
+        for role, names in ranks.items()
+    }
 
 
 def _names(role: str, names: object) -> list[str]:

@@ -61,12 +61,14 @@ def land(f: feature.Feature) -> str:
 
 def _land(f: feature.Feature) -> str:
     project.fetch(f.project)
-    main = _out(
+    main = project.out(
         project.main(f.project), "rev-parse", "--verify", "origin/main^{commit}"
     )
     url = project.git(f.project, "remote", "get-url", "origin").stdout.strip()
     seen, held = _read(f, url, env := project.env(f.project, url))
-    head = _out(f.repo, "rev-parse", "--verify", f"refs/heads/{f.spec}^{{commit}}")
+    head = project.out(
+        f.repo, "rev-parse", "--verify", f"refs/heads/{f.spec}^{{commit}}"
+    )
     if (found := _found_again(f, main, head)) is not None:
         return _done(f, found)
     at, status = (url, env, main, seen), f.status
@@ -87,10 +89,16 @@ def _land(f: feature.Feature) -> str:
 
 def _read(f: feature.Feature, url: str, env: dict[str, str]) -> tuple[str, str | None]:
     """The landing ref's commit ("" when none) and the wait on another's live `lease <spec>` there, else None."""
-    if not _out(f.repo, "ls-remote", url, LANDING, env=env):
+    # Through project.run, which a stalled read is made of in test_land_edges.
+    listed = project.run(f.repo, "ls-remote", url, LANDING, env=env)
+    if listed.returncode != 0:
+        raise cli.Refused(f"git ls-remote in {f.repo}: {cli.one_line(listed.stderr)}")
+    if not listed.stdout.strip():
         return "", None
-    _ = _out(f.repo, "fetch", "-q", url, LANDING, env=env)
-    sha, when, *words = _out(f.repo, "log", "--format=%H %ct %s", "FETCH_HEAD").split()
+    _ = project.out(f.repo, "fetch", "-q", url, LANDING, env=env)
+    sha, when, *words = project.out(
+        f.repo, "log", "--format=%H %ct %s", "FETCH_HEAD"
+    ).split()
     until = int(when) + LEASE_HOURS * 3600
     if words[:1] != ["lease"] or until < time.time() or sha == f.status.get("lease"):
         return sha, None
@@ -108,7 +116,7 @@ def _turn(f: feature.Feature, at: At, answer: str) -> str:
     if (own is None) != (answer[:5] == "moved" and turns == 1):
         return answer
     repo, says = project.main(f.project), "free" if own else f"lease {f.spec}"
-    made = _out(
+    made = project.out(
         repo, "commit-tree", f"{at[2]}^{{tree}}", "-m", says, env=project.IDENTITY
     )
     with f.hold() as status:
@@ -136,8 +144,10 @@ def _found_again(f: feature.Feature, main: str, head: str) -> str | None:
         *(f"--grep=Branch-Commit: {head}", f"--format={FOUND_FORMAT}", main),
     )
     if listed.returncode != 0:
-        raise cli.Refused(f"git log origin/main: {_text(listed.stderr).strip()}")
-    for entry in filter(None, _text(listed.stdout).split("\0")):
+        raise cli.Refused(
+            f"git log origin/main: {project.decode(listed.stderr).strip()}"
+        )
+    for entry in filter(None, project.decode(listed.stdout).split("\0")):
         fields = entry.split("\n", FOUND_FIELDS - 1)
         if len(fields) < FOUND_FIELDS:
             continue
@@ -175,7 +185,7 @@ def _order_line(f: feature.Feature, commit: str) -> list[str] | None:
     )
     if shown.returncode != 0:
         return None
-    return order.Order(_text(shown.stdout)).specs().get(f.spec)
+    return order.Order(project.decode(shown.stdout)).specs().get(f.spec)
 
 
 def _not_judged(status: feature.Status, main: str, head: str) -> str | None:
@@ -216,14 +226,14 @@ def _commit(f: feature.Feature, status: feature.Status, main: str, head: str) ->
     shown = project.raw(f.repo, "cat-file", "blob", f"{main}:{order.ORDER}")
     if shown.returncode != 0:
         raise cli.Refused(f"{main} in {f.repo} has no {order.ORDER}")
-    line = order.Order(_text(shown.stdout))
+    line = order.Order(project.decode(shown.stdout))
     line.land(f.spec, head[:SHORT], str(status.get("claim")))
     reviewed = _table(status.get("reviewed"))
     files: dict[str, str] = {}
     gated = _table(status.get("gated"))
     if isinstance(found := reviewed.get("left"), str):
         name = line.add(f"{f.spec.split('-', 1)[0]}-review-left")
-        tree = _out(
+        tree = project.out(
             f.repo, "ls-tree", "-r", "--name-only", f"{gated.get('merge')}^{{tree}}"
         )
         paths = sorted(set(tree.splitlines()).intersection(PLACES.findall(found)))
@@ -233,16 +243,16 @@ def _commit(f: feature.Feature, status: feature.Status, main: str, head: str) ->
     files[order.ORDER] = line.text()
     with tempfile.TemporaryDirectory() as scratch:
         index = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        _ = _out(f.repo, "read-tree", f"{gated.get('merge')}^{{tree}}", env=index)
+        _ = project.out(
+            f.repo, "read-tree", f"{gated.get('merge')}^{{tree}}", env=index
+        )
         for path, text in files.items():
-            written = project.raw(
-                f.repo, "hash-object", "-w", "--stdin", stdin=_bytes(text)
+            written = project.out(f.repo, "hash-object", "-w", "--stdin", stdin=text)
+            entry = f"100644,{written},{path}"
+            _ = project.out(
+                f.repo, "update-index", "--add", "--cacheinfo", entry, env=index
             )
-            if written.returncode != 0:
-                raise cli.Refused(f"git hash-object: {_text(written.stderr)}")
-            entry = f"100644,{_text(written.stdout).strip()},{path}"
-            _ = _out(f.repo, "update-index", "--add", "--cacheinfo", entry, env=index)
-        tree = _out(f.repo, "write-tree", env=index)
+        tree = project.out(f.repo, "write-tree", env=index)
     message = "\n".join(
         [
             f"Land {f.spec}",
@@ -253,7 +263,7 @@ def _commit(f: feature.Feature, status: feature.Status, main: str, head: str) ->
             f"Reviewed-By: {reviewed.get('model')}",
         ]
     )
-    return _out(
+    return project.out(
         f.repo,
         *("commit-tree", tree, "-p", main, "-p", head, "-m", message),
         env=project.IDENTITY,
@@ -266,7 +276,7 @@ def _push(f: feature.Feature, at: At, commit: str, head: str) -> str | None:
     The lease, not the fast-forward, says main has not moved: a main moved to the head is an ancestor of commit too.
     A refused atomic push names every ref, so the landing ref read again says whether a lease stands (186)."""
     url, env, main, seen = at
-    free = _out(
+    free = project.out(
         f.repo, "commit-tree", f"{main}^{{tree}}", "-m", "free", env=project.IDENTITY
     )
     pushed = project.run(
@@ -318,23 +328,3 @@ def _table(value: object) -> dict[str, object]:
 
 def _words(value: object) -> list[str]:
     return [str(word) for word in value] if isinstance(value, list) else []  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-
-
-def _text(raw: bytes) -> str:
-    """Git's bytes as text that encodes back to the same bytes: an order file's CRLF and odd bytes kept."""
-    return raw.decode("utf-8", errors="surrogateescape")
-
-
-def _bytes(text: str) -> bytes:
-    return text.encode("utf-8", errors="surrogateescape")
-
-
-def _out(
-    repo: Path,
-    *args: str,
-    env: dict[str, str] | None = None,
-) -> str:
-    done = project.run(repo, *args, env=env)
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]} in {repo}: {cli.one_line(done.stderr)}")
-    return done.stdout.strip()

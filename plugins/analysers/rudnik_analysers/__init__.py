@@ -605,15 +605,20 @@ def _call(
     return done.stdout
 
 
-def _git(tree: Path, *args: str) -> str:
-    words = ["git", "--literal-pathspecs", "-C", str(tree), *args]
-    return _call(words).decode(errors="replace")
+def _git(tree: Path, *args: str) -> bytes:
+    """Git's output in tree, every path literal; a failure raises."""
+    done = project.raw(tree, "--literal-pathspecs", *args)
+    if done.returncode != 0:
+        raise subprocess.CalledProcessError(
+            done.returncode, done.args, done.stdout, done.stderr
+        )
+    return done.stdout
 
 
 def _unpack(tree: Path, base: str, root: Path) -> Path:
     """The revision base's files unpacked into root, read from the repository alone; root."""
     try:
-        archive = _call(["git", "-C", str(tree), "archive", "--format=tar", base])
+        archive = _git(tree, "archive", "--format=tar", base)
         _ = _call(["tar", "-x", "-C", str(root)], data=archive)
     except (OSError, subprocess.SubprocessError) as err:
         raise CouldNotRunError(f"the base {base} could not be unpacked: {err}") from err
@@ -801,10 +806,16 @@ def _judge_tool(
     project_name, tree, base, head = at
     if tool.whole:
         paths = _matching(
-            tool, _git(tree, "ls-tree", "-r", "-z", "--name-only", head).split("\0")
+            tool,
+            _git(tree, "ls-tree", "-r", "-z", "--name-only", head)
+            .decode(errors="replace")
+            .split("\0"),
         )
         old = _matching(
-            tool, _git(tree, "ls-tree", "-r", "-z", "--name-only", base).split("\0")
+            tool,
+            _git(tree, "ls-tree", "-r", "-z", "--name-only", base)
+            .decode(errors="replace")
+            .split("\0"),
         )
         heads = _run(tool, copy(head), paths, project_name) if paths else []
         bases = _run(tool, copy(base), old, project_name) if old else []
@@ -818,7 +829,9 @@ def _judge_tool(
     flagged = sorted({f.path for f in heads} & set(paths))
     if not flagged:
         return heads
-    listed = _git(tree, "ls-tree", "-r", "-z", "--name-only", base, "--", *flagged)
+    listed = _git(
+        tree, "ls-tree", "-r", "-z", "--name-only", base, "--", *flagged
+    ).decode(errors="replace")
     old = sorted(set(flagged) & set(listed.split("\0")))
     return _new(heads, _run(tool, copy(base), old, project_name) if old else [])
 
@@ -843,7 +856,11 @@ def judge(
     project_name: str, spec: str, tree: Path, base: str, head: str
 ) -> tuple[list[str], list[str]]:
     """Spec 89's judge: the blocking lines (a new finding of a blocking rule) and the notes."""
-    names = _git(tree, "diff", "--name-only", "-z", base, head, "--").split("\0")
+    names = (
+        _git(tree, "diff", "--name-only", "-z", base, head, "--")
+        .decode(errors="replace")
+        .split("\0")
+    )
     changed = [name for name in names if name and (tree / name).is_file()]
     blocking: list[Finding] = []
     others: list[Finding] = []

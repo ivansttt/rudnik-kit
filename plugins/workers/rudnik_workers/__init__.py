@@ -12,39 +12,50 @@ from . import seat as seat  # the `seat` verb (spec 106)
 ROOT = "refs/rudnik/"
 PART, TAKEN, DONE = (f"{ROOT}{kind}/" for kind in ("part", "taken", "done"))
 NAME = re.compile(r"\w[\w.-]*")
-IDENTITY = ("-c", "user.name=rudnik", "-c", "user.email=rudnik@localhost")
 MAIN_LOG = ("log", "-g", "--format=%H", "refs/remotes/origin/main")  # every move of it
 PAUSES_SECONDS = (1, 2, 4, 0)  # after the push and each of its three retries
 NO_PROCESS = (children.ZOMBIE, "", "")
 
 
-def _git(name: str, *args: str) -> str:
-    done = project.git(name, *IDENTITY, *args)
-    if done.returncode != 0:
-        raise cli.Refused(f"git {args[0]} of {name}: {cli.one_line(done.stderr)}")
-    return done.stdout.strip()
-
-
 def _remote(name: str) -> dict[str, str]:
     """refs/rudnik/* on the remote to oid, mirrored by a glob a gone ref can't fail."""
-    listed = _git(name, "ls-remote", "origin", f"{ROOT}*").splitlines()
+    listed = project.out(
+        project.main(name), "ls-remote", "origin", f"{ROOT}*", env=project.env(name)
+    ).splitlines()
     with conf.locked(project.main(name)):
-        _ = _git(name, "fetch", "-q", "--prune", "origin", f"+{ROOT}*:{ROOT}*")
+        _ = project.out(
+            project.main(name),
+            "fetch",
+            "-q",
+            "--prune",
+            "origin",
+            f"+{ROOT}*:{ROOT}*",
+            env=project.env(name),
+        )
     return {ref: oid for oid, _, ref in (line.partition("\t") for line in listed)}
 
 
 def _said(name: str, ref: str) -> dict[str, object]:
     try:
-        said: object = json.loads(_git(name, "log", "-1", "--format=%B", ref))  # pyright: ignore[reportAny]
+        said: object = json.loads(
+            project.out(project.main(name), "log", "-1", "--format=%B", ref)
+        )  # pyright: ignore[reportAny]
     except (json.JSONDecodeError, cli.Refused):
         return {}
     return said if conf.is_table(said) else {}
 
 
 def _post(name: str, ref: str, said: dict[str, object]) -> bool:
-    tree = _git(name, "hash-object", "-w", "-t", "tree", "/dev/null")
-    commit = _git(
-        name, "commit-tree", tree, "-m", json.dumps({"box": stops.BOX} | said)
+    tree = project.out(
+        project.main(name), "hash-object", "-w", "-t", "tree", "/dev/null"
+    )
+    commit = project.out(
+        project.main(name),
+        "commit-tree",
+        tree,
+        "-m",
+        json.dumps({"box": stops.BOX} | said),
+        env=project.IDENTITY,
     )
     lease = f"--force-with-lease={ref}:"  # only where the remote has no such ref
     pushed = project.git(name, "push", "-q", "origin", f"{commit}:{ref}", lease)
@@ -96,16 +107,16 @@ def _answer(name: str, oid: str, said: dict[str, object], folder: Path) -> str:
     only = [str(unit) for unit in units]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
     moved = f"cannot main moved: {base} is not origin/main"
     project.fetch(name)
-    _ = _git(name, "config", "core.logAllRefUpdates", "true")
-    seen = _git(name, *MAIN_LOG)
-    if _git(name, "rev-parse", "origin/main") != base:
+    _ = project.out(project.main(name), "config", "core.logAllRefUpdates", "true")
+    seen = project.out(project.main(name), *MAIN_LOG)
+    if project.out(project.main(name), "rev-parse", "origin/main") != base:
         return moved
     try:
         line = gate.check(name, project.main(name), oid, base, folder, only=only)
     except cli.Refused as err:
         line = f"cannot {cli.one_line(str(err))}"
     # The set-up and check read origin/main: a move, even one back, grows its reflog.
-    return line if _git(name, *MAIN_LOG) == seen else moved
+    return line if project.out(project.main(name), *MAIN_LOG) == seen else moved
 
 
 def part(name: str, x: str) -> int:
@@ -118,7 +129,12 @@ def part(name: str, x: str) -> int:
         return 0
     start = time.monotonic()
     line = _answer(name, oid, _said(name, oid), conf.state_dir() / name / "workers" / x)
-    if _git(name, "ls-remote", "origin", PART + x).partition("\t")[0] != oid:
+    if (
+        project.out(
+            project.main(name), "ls-remote", "origin", PART + x, env=project.env(name)
+        ).partition("\t")[0]
+        != oid
+    ):
         return 0
     done: dict[str, object] = {"part": oid, "line": line}
     done["seconds"] = round(time.monotonic() - start, 1)

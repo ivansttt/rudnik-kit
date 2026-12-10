@@ -50,7 +50,7 @@ def run(f: feature.Feature) -> tuple[str, Record]:
         verdict = line.split()[2] if line.startswith(WAITING) else line.split()[0]
         record = {"main": main, "head": head, "merge": merge, "verdict": verdict}
         record |= named
-    logged = {key: record[key] for key in ("verdict", *NAMED) if key in record}
+    logged = {key: record[key] for key in ("verdict", "main", *NAMED) if key in record}
     f.log("gate", seconds=round(time.monotonic() - began), **logged)
     return line, record
 
@@ -167,22 +167,33 @@ def _judge(f: feature.Feature, main: str, merge: str) -> tuple[str, Record]:
 
 
 def _run_named(f: feature.Feature, main: str, merge: str, at: At) -> tuple[str, Record]:
-    """The check on merge; its named red units run alone on a fresh merge, then the still red on main (spec 201)."""
-    first = _set_up_and_check(f.project, f.repo, main, merge, *at)
+    """judged on f's merge; a red of the merge's own is heard by the review (spec 201)."""
+    line, record = judged(f.project, f.repo, main, merge, at)
+    units = record.get("red")
+    if isinstance(units, list):
+        return review.heard(f, line, [str(unit) for unit in units]), {}  # pyright: ignore[reportUnknownVariableType]
+    return line, record
+
+
+def judged(
+    project_name: str, repo: Path, main: str, merge: str, at: At
+) -> tuple[str, Record]:
+    """The check on merge; its named red units run alone on a fresh merge, then the still red on main (spec 201, 381)."""
+    first = _set_up_and_check(project_name, repo, main, merge, *at)
     units = _failed(at[0]) if first.startswith("red") else []
     if not units:
         return first, {}
-    line = _set_up_and_check(f.project, f.repo, main, merge, *at, units)
+    line = _set_up_and_check(project_name, repo, main, merge, *at, units)
     if line == "green":
         return line, {"flaky": units}
     if not line.startswith("red"):
         return line, {}
     units = _failed(at[0]) or units
-    line = _set_up_and_check(f.project, f.repo, main, main, *at, units)
+    line = _set_up_and_check(project_name, repo, main, main, *at, units)
     if not line.startswith(("red", "green")):
         return line, {}
     if line == "green" or not set(units) <= set(_failed(at[0])):  # main must name them
-        return review.heard(f, first, units), {}
+        return first, {"red": units}
     return "green", {"main_red": units}
 
 

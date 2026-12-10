@@ -176,12 +176,6 @@ def _out(name: str, where: Path, *args: str) -> str | None:
 def _git(name: str, where: Path | None, *args: str) -> Run | None:
     """Git's bytes in where, in the project's environment (none named: inherited); None on its timeout."""
     try:
-        return subprocess.run(
-            ["git", *(["-C", str(where)] if where is not None else []), *args],
-            env=project.env(name) if name else None,
-            capture_output=True,
-            check=False,
-            timeout=project.GIT_TIMEOUT_SECONDS,
-        )
+        return project.raw(where, *args, env=project.env(name) if name else None)
     except subprocess.TimeoutExpired:
         return None

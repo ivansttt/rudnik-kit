@@ -26,6 +26,8 @@ TOKEN = re.compile(r"[\x21-\x7e]+")
 # A token file with any of these bits set is readable by someone else.
 OWNER_ONLY = 0o077
 HEADER_PORTS = {"http": 80, "https": 443}
+# Every git the kit runs syncs its loose objects and refs, so a power loss empties no file (spec 380).
+DURABLE = ("-c", "core.fsync=loose-object,reference", "-c", "core.fsyncMethod=batch")
 
 
 def main(project: str) -> Path:
@@ -42,6 +44,11 @@ def projects() -> list[str]:
     )
 
 
+def _argv(where: Path | None, args: tuple[str, ...]) -> list[str]:
+    """Git's words, durable, in where (anywhere when None)."""
+    return ["git", *DURABLE, *([] if where is None else ["-C", str(where)]), *args]
+
+
 def run(
     where: Path | None,
     *args: str,
@@ -52,7 +59,7 @@ def run(
 ) -> subprocess.CompletedProcess[str]:
     """Git in where, a work tree or a repository (anywhere when None), as text; env over this process's (spec 355)."""
     return subprocess.run(
-        ["git", *([] if where is None else ["-C", str(where)]), *args],
+        _argv(where, args),
         input=stdin,
         env=None if env is None else {**os.environ, **env},
         cwd=cwd,
@@ -65,20 +72,44 @@ def run(
 
 
 def raw(
-    where: Path,
+    where: Path | None,
     *args: str,
     env: Mapping[str, str] | None = None,
     stdin: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Git in where in bytes both ways: text would turn a file's CRLF into LF (spec 355)."""
+    """Git in where (anywhere when None) in bytes both ways: text would turn a file's CRLF into LF (spec 355)."""
     return subprocess.run(
-        ["git", "-C", str(where), *args],
+        _argv(where, args),
         input=stdin,
         env=None if env is None else {**os.environ, **env},
         capture_output=True,
         check=False,
         timeout=GIT_TIMEOUT_SECONDS,
     )
+
+
+def decode(raw: bytes) -> str:
+    """Git's bytes as text that encodes back to the very same bytes, non-UTF-8 and carriage returns included."""
+    return raw.decode("utf-8", errors="surrogateescape")
+
+
+def encode(text: str) -> bytes:
+    return text.encode("utf-8", errors="surrogateescape")
+
+
+def out(
+    where: Path,
+    *args: str,
+    env: Mapping[str, str] | None = None,
+    stdin: str | None = None,
+) -> str:
+    """Git's stripped stdout in where, or Refused with its stderr (spec 382)."""
+    done = raw(where, *args, env=env, stdin=None if stdin is None else encode(stdin))
+    if done.returncode != 0:
+        raise cli.Refused(
+            f"git {args[0]} in {where}: {cli.one_line(decode(done.stderr))}"
+        )
+    return decode(done.stdout).strip()
 
 
 def git(
