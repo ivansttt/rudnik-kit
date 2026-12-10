@@ -355,6 +355,12 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
 
+VERIFIER = """## 0.4.3 — 10 Dec 2026
+
+- A local model's finding that its verifier does not confirm no longer stops the feature: the verifier is told the answer for
+  no finding, where a small model answered `{}` and the review counted as none.
+"""
+
 COMPANY = """## 0.4.2 — 10 Dec 2026
 
 - A box with no project yet still takes releases: the loop runs the update pass before the first `rudnik add`.
@@ -471,6 +477,7 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
     whose section opens CHANGELOG.md above 0.2.2's unchanged one. Spec 375: the kit says 0.4.0, whose section opens
     CHANGELOG.md above 0.3.0's unchanged one. Spec 379: the kit says 0.4.1, whose section opens CHANGELOG.md above 0.4.0's
     unchanged one. Spec 387: the kit says 0.4.2, whose section opens CHANGELOG.md above 0.4.1's
+    unchanged one. Spec 390: the kit says 0.4.3, whose section opens CHANGELOG.md above 0.4.2's
     unchanged one."""
     version = subprocess.run(
         [
@@ -484,21 +491,21 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.4.2\n", version
+    assert version == "0.4.3\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.4.2 — 10 Dec 2026", changelog
+    assert changelog.splitlines()[2] == "## 0.4.3 — 10 Dec 2026", changelog
     assert (
         changelog
-        == f"# Changelog\n\n{COMPANY}\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
+        == f"# Changelog\n\n{VERIFIER}\n{COMPANY}\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
     ), changelog
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    verifier = [line for line in VERIFIER.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.4.3") == verifier
     company = [line for line in COMPANY.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.4.2") == company
-    fixes = [line for line in FIXES.splitlines()[1:] if line.strip()]
-    assert update._notes(Path("."), "v0.4.1") == fixes
     network = [line for line in NETWORK.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.4.0") == network
     minor = [line for line in MINOR.splitlines()[1:] if line.strip()]

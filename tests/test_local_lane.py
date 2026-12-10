@@ -57,6 +57,8 @@ def test_a_local_finding_blocks_only_when_the_verifier_confirms_it(
         prompt = asked(1)[1]
         assert review.CONFIRM in prompt and BUG_CLAIM in prompt, prompt
         assert asked(0)[1] in prompt, prompt
+        # A small verifier left them all out and answered {} (spec 389): the prompt names the answer for none.
+        assert 'When none holds, answer {"findings": []}.' in prompt, prompt
 
         # The verifier keeps the BUG: it blocks.
         line = reviewed(verifier, (200, FOUND), (200, CONFIRMED))

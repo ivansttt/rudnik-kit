@@ -35,7 +35,8 @@ ANSWER = """Answer one JSON object and nothing else:
 "claim": "<the defect>", "scenario": "<the input that goes wrong>"}]}"""
 CONTRACT += ANSWER  # pyright: ignore[reportConstantRedefinition]  # the prompt stays byte for byte (spec 264)
 CONFIRM = """A reviewer of another family reported the findings below. Check each against the diff: answer with each one
-that holds, as it is or corrected, and leave out each that does not. Report nothing new."""
+that holds, as it is or corrected, and leave out each that does not.
+Report nothing new. When none holds, answer {"findings": []}."""
 JUDGE = """The project's check stayed red on this branch when its red units ran again, and main does not fail them. Read
 the output below and the repository. Answer {"verdict": "feature", "why": "<one line>"} when the branch broke them, or
 {"verdict": "kit", "why": "<one line>"} when what runs the check broke them (the sandbox, the runner, a missing tool)."""

@@ -1,4 +1,4 @@
-next 389
+next 391
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -383,3 +383,5 @@ next 389
 386-the-readme-says-how-a-company-box-is-set-up landed 514897c99d75
 387-release-0-4-2 landed 8b82062443d3
 388-spec-386-names-no-trial-word-so-a-box-proves-0-4-2 landed f2560d6fa794
+389-the-verifier-is-told-the-answer-for-no-finding landed fb67d0ccad4a
+390-release-0-4-3 landed f0c65ae4ade3

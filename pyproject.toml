@@ -1,6 +1,6 @@
 [project]
 name = "rudnik"
-version = "0.4.2"
+version = "0.4.3"
 description = "A seat-aware runtime that turns a plan into landed features with the model seats a developer already has."
 readme = "README.md"
 license = "MIT"

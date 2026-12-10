@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3 — 10 Dec 2026
+
+- A local model's finding that its verifier does not confirm no longer stops the feature: the verifier is told the answer for
+  no finding, where a small model answered `{}` and the review counted as none.
+
 ## 0.4.2 — 10 Dec 2026
 
 - A box with no project yet still takes releases: the loop runs the update pass before the first `rudnik add`.
