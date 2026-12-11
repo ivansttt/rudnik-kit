@@ -311,6 +311,7 @@ def _written(name: str, each: str, text: str, main_commit: str, clone: Path) -> 
         raise miss(f"the writer answered {got.state}")
     copied = _copy(tree, clone, paths)
     nodes = [node for path in copied for node in _tests_in(clone, path)]
+    nodes = _unkept(name, clone, main_commit, copied, nodes)
     if not nodes:
         raise _Refusal("no test was written")
     if len(nodes) > MOST_TESTS:
@@ -334,6 +335,7 @@ def _prompt(each: str, text: str, paths: list[str], refused: str) -> str:
         "with no parametrize and no test class, each a walk through the code path the spec changes.",
         "Bind each test's name once in its file and import no name with `*`.",
         f"Write them at the test paths its ## Files names ({', '.join(paths)}) and write no other file.",
+        "A test a file already holds stays as it is and is not counted.",
         "Each test must fail on the code as it is.",
     ]
     if refused:
@@ -358,6 +360,32 @@ def _copy(tree: Path, clone: Path, patterns: list[str]) -> list[str]:
     for each in found:
         _place(clone, each, (tree / each).read_bytes())
     return sorted(found)
+
+
+def _kept(name: str, clone: Path, main_commit: str, path: str) -> set[str]:
+    """The nodes of the clone's top-level functions at path that main's file there holds as they are: the project's."""
+    shown = project.raw(clone, "show", f"{main_commit}:{path}", env=project.env(name))
+    if shown.returncode != 0:
+        return set()
+    try:
+        main = ast.parse(shown.stdout, filename=path)
+        ours = ast.parse((clone / path).read_bytes(), filename=path)
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    held = {ast.dump(fn) for fn in main.body if isinstance(fn, FUNCTIONS)}
+    return {
+        f"{path}::{fn.name}"
+        for fn in ours.body
+        if isinstance(fn, FUNCTIONS) and ast.dump(fn) in held
+    }
+
+
+def _unkept(
+    name: str, clone: Path, main_commit: str, copied: list[str], nodes: list[str]
+) -> list[str]:
+    """nodes without the ones main's file at a copied path holds as they are: the writer's tests."""
+    kept = {node for path in copied for node in _kept(name, clone, main_commit, path)}
+    return [node for node in nodes if node not in kept]
 
 
 def _place(clone: Path, path: str, data: bytes) -> None:

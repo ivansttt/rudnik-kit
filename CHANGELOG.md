@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4 — 11 Dec 2026
+
+- The lock counts only the tests its writer wrote: a spec that names a test file main already holds tests in is locked, where
+  the file's own tests were counted against the two a spec may have and proved red with them.
+- The README's **A company box** gives Ubuntu's line beside Arch's for a model server, the reviewer's build tools and an
+  emulator's libraries.
+
 ## 0.4.3 — 10 Dec 2026
 
 - A local model's finding that its verifier does not confirm no longer stops the feature: the verifier is told the answer for

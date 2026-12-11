@@ -355,6 +355,14 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
 
+UBUNTU = """## 0.4.4 — 11 Dec 2026
+
+- The lock counts only the tests its writer wrote: a spec that names a test file main already holds tests in is locked, where
+  the file's own tests were counted against the two a spec may have and proved red with them.
+- The README's **A company box** gives Ubuntu's line beside Arch's for a model server, the reviewer's build tools and an
+  emulator's libraries.
+"""
+
 VERIFIER = """## 0.4.3 — 10 Dec 2026
 
 - A local model's finding that its verifier does not confirm no longer stops the feature: the verifier is told the answer for
@@ -478,6 +486,7 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
     CHANGELOG.md above 0.3.0's unchanged one. Spec 379: the kit says 0.4.1, whose section opens CHANGELOG.md above 0.4.0's
     unchanged one. Spec 387: the kit says 0.4.2, whose section opens CHANGELOG.md above 0.4.1's
     unchanged one. Spec 390: the kit says 0.4.3, whose section opens CHANGELOG.md above 0.4.2's
+    unchanged one. Spec 393: the kit says 0.4.4, whose section opens CHANGELOG.md above 0.4.3's
     unchanged one."""
     version = subprocess.run(
         [
@@ -491,21 +500,21 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.4.3\n", version
+    assert version == "0.4.4\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.4.3 — 10 Dec 2026", changelog
+    assert changelog.splitlines()[2] == "## 0.4.4 — 11 Dec 2026", changelog
     assert (
         changelog
-        == f"# Changelog\n\n{VERIFIER}\n{COMPANY}\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
+        == f"# Changelog\n\n{UBUNTU}\n{VERIFIER}\n{COMPANY}\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
     ), changelog
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    ubuntu = [line for line in UBUNTU.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.4.4") == ubuntu
     verifier = [line for line in VERIFIER.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.4.3") == verifier
-    company = [line for line in COMPANY.splitlines()[1:] if line.strip()]
-    assert update._notes(Path("."), "v0.4.2") == company
     network = [line for line in NETWORK.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.4.0") == network
     minor = [line for line in MINOR.splitlines()[1:] if line.strip()]

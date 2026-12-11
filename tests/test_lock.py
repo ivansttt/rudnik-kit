@@ -92,6 +92,15 @@ ONE_TEST_TEXT = _tests_file(
         "global test_one_answers_forty_two\nassert answer() == 42",
     ),
 )
+# Spec 391: main already holds the first spec's test file, two tests that pass there. The writer keeps them as they are
+# and adds ONE_TEST_TEXT's test: only that one is counted and proved red, and the lock holds the whole file.
+ONE_HELD = _tests_file(
+    "one",
+    ("test_one_answers_at_all", "assert answer() is not None"),
+    ("test_one_answers_an_int", "assert isinstance(answer(), int)"),
+)
+ONE_LOCKED = ONE_HELD + ONE_TEST_TEXT.removeprefix("from one import answer\n")
+KEPT_NOT_COUNTED = "A test a file already holds stays as it is and is not counted."
 # One test fails on main and the other passes: the passing one is refused even though the file as a whole is red.
 TWO_MIXED = _tests_file(
     "two",
@@ -212,6 +221,7 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
         "pytest.ini": "[pytest]\npythonpath = .\n",
         "one.py": "def answer():\n    return 41\n",
         "two.py": "def answer():\n    return 1\n",
+        ONE_TEST: ONE_HELD,
         f"specs/{LOCKED}.md": one_spec,
         f"specs/{REFUSED}.md": two_spec,
         f"specs/{UNTESTED}.md": _spec(
@@ -235,7 +245,7 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
         # 1: the lock of the first spec; the code it also writes, and a stray file, are no test path of the spec.
         "\n".join(
             [
-                _write(ONE_TEST, ONE_TEST_TEXT),
+                _write(ONE_TEST, ONE_LOCKED),
                 _write("one.py", "def answer():\n    return 42\n"),
                 _write("notes.txt", "what I did\n"),
             ]
@@ -249,7 +259,7 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
         # 6: then its writer imports with `*`.
         _write(TWO_TEST, TWO_STAR),
         # 7: a good test again for the first spec, while another box takes its locking ref over.
-        _write(ONE_TEST, ONE_TEST_TEXT) + "\n" + take_over,
+        _write(ONE_TEST, ONE_LOCKED) + "\n" + take_over,
         # 8-11: the second spec's writer fails, three times and once more after --again.
         *["exit 1"] * 4,
     )
@@ -297,6 +307,7 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
     assert _ref(remote, f"refs/rudnik/lock/{UNTESTED}") is None
     assert len(asked()) == 1, err
     assert "one.answer() answers 42." in asked()[0]
+    assert KEPT_NOT_COUNTED in asked()[0]
     lock = _ref(remote, f"refs/rudnik/lock/{LOCKED}")
     assert lock is not None, err
     # One commit on a main (the take above moved main in this same tick): it adds the test file and nothing else.
@@ -307,7 +318,7 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
         _git(remote, "diff-tree", "--no-commit-id", "--name-only", "-r", lock)
         == ONE_TEST
     )
-    assert _git(remote, "show", f"{lock}:{ONE_TEST}") == ONE_TEST_TEXT.strip()
+    assert _git(remote, "show", f"{lock}:{ONE_TEST}") == ONE_LOCKED.strip()
     assert _git(remote, "show", f"{lock}:one.py") == "def answer():\n    return 41"
     assert _git(remote, "log", "-1", "--format=%s", lock) == f"Lock {LOCKED}"
     trailer = "--format=%(trailers:key={},valueonly)"
@@ -315,7 +326,8 @@ def test_a_specs_tests_are_written_first_proved_red_and_the_build_starts_from_th
         one_spec
     )
     assert _git(remote, "log", "-1", trailer.format("Locked"), lock) == ONE_TEST
-    # The probe ran the check on that path alone, and the proof on the file's one test alone.
+    # The probe ran the check on that path alone, and the proof on the writer's one test alone: the two tests main's
+    # file already held are kept, neither counted nor run alone.
     # Spec 266: first, once for the check, a failing probe beside the test path, named alone, was red.
     assert seen.read_text(encoding="utf-8").splitlines() == [
         PROBE_PATH,

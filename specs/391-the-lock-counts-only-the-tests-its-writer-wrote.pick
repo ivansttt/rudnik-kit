@@ -1,0 +1,9 @@
+records d025a8f1052da54a36ecd9677373cbed4d2d267f
+tests/test_conf.py  its record names plugins/lock/rudnik_lock/__init__.py
+tests/test_lock.py  the spec names it
+tests/test_lock_freeze.py  its record names plugins/lock/rudnik_lock/__init__.py
+tests/test_module_budget.py  its record names plugins/lock/rudnik_lock/__init__.py
+tests/test_plugins.py  its record names plugins/lock/rudnik_lock/__init__.py
+tests/test_rehearse.py  its record names plugins/lock/rudnik_lock/__init__.py
+tests/test_rehearse_plea_judged.py  its record names plugins/lock/rudnik_lock/__init__.py
+tests/test_sandbox.py  its record names plugins/lock/rudnik_lock/__init__.py

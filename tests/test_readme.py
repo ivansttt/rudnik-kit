@@ -536,6 +536,42 @@ def test_the_readme_gets_the_analysers_on_ubuntu_and_fedora_too() -> None:
     ):
         assert prerequisite not in analysers, (prerequisite, analysers)
         assert sum(prerequisite in line for line in lines) == 1, prerequisite
+    # Spec 392: what a company box takes beside the analysers (a model server, the reviewer's build tools, an emulator's
+    # libraries), Arch's line then Ubuntu's, each run as written on a fresh Arch and a fresh Ubuntu 24.04.
+    company = next(line for line in lines if "**A company box**:" in line)
+    for arch_line, ubuntu_line in (
+        (
+            "sudo pacman -S --needed --noconfirm ollama curl",
+            "curl -fsSL https://ollama.com/install.sh | sh",
+        ),
+        (
+            "sudo pacman -S --needed --noconfirm jdk-openjdk maven gradle kotlin dotnet-sdk jq curl",
+            "sudo apt install -y default-jdk-headless maven jq unzip curl",
+        ),
+        (
+            "sudo pacman -S --needed --noconfirm libpulse nss libxcomposite libxcursor libxdamage libxi libxtst libxkbfile alsa-lib curl",
+            "sudo apt install -y libpulse0 libnss3 libxcomposite1 libxcursor1 libxdamage1 libxi6 libxtst6 libxkbfile1 libasound2t64 curl",
+        ),
+    ):
+        assert f"`{arch_line}`" in company, (arch_line, company)
+        assert company.index(f"`{ubuntu_line}`") > company.index(arch_line), (
+            ubuntu_line,
+            company,
+        )
+    for named in (
+        "apt-cache pkgnames dotnet-sdk-",
+        "gradle-<version>-bin.zip",
+        "kotlin-compiler-<version>.zip",
+    ):
+        assert f"`{named}`" in company, (named, company)
+    assert company.index("ollama pull") < company.index("--join"), company
+    # Spec 394: the two steps an Ubuntu box still took by hand: the emulator's /dev/kvm, and the board started before its table.
+    assert company.index("`sudo usermod -aG kvm $USER`") > company.index(
+        "libasound2t64"
+    ), company
+    assert company.index(
+        "`systemctl --user restart rudnik-board.service`"
+    ) > company.index("`[board] listen`"), company
 
 
 def test_the_readmes_board_row_gives_three_ways_in_and_what_web_push_needs() -> None:
