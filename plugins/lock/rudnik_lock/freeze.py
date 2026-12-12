@@ -75,8 +75,9 @@ def _hear(f: feature.Feature, authors: tuple[str, ...]) -> None:
     asked = HEARING.format(paths=" ".join(paths.split()), claim=told, spec=text)
     box = creds.box(f.tree, "read", f.homes, "review")
     try:
+        only = project.families(f.project)
         got = role.ask(
-            "review", asked, cwd=f.tree, authors=authors, check=_two, box=box
+            "review", asked, cwd=f.tree, authors=authors, check=_two, box=box, only=only
         )
     except Exception as err:  # noqa: BLE001 - a hearing that raises is no answer: the BLOCKED goes to the mend
         got = role.Result("error", why=str(err))

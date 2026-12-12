@@ -75,6 +75,7 @@ CODEX_QUOTED = "0199b-y"
 KIT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 CUT_OFF = '{"wrapper": {"findings": []}, "unfinished":'
 ASKED_ONCE_MORE = 2
+EVERY_FAMILY = frozenset({"anthropic", "openai", "third"})
 
 
 def _role() -> ModuleType:
@@ -165,7 +166,8 @@ def test_an_outage_moves_the_call_to_the_next_seat_and_a_bad_answer_stays(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tree = _box(tmp_path, monkeypatch)
-    ask = _role().ask
+    # Every walk's ask names all three families (spec 399): a list that leaves out no seat changes no answer.
+    ask = functools.partial(_role().ask, only=EVERY_FAMILY)
     _fake(tmp_path, "claude", BUILT)
     _fake(tmp_path, "codex", CODEX_QUOTA)
     _fake(tmp_path, "third", THIRD_OK, THIRD_OK)
@@ -357,6 +359,33 @@ def test_an_outage_moves_the_call_to_the_next_seat_and_a_bad_answer_stays(
     assert idle.until == pytest.approx(now + 3600.0), idle
     for seat in ("claude", "codex", "third"):
         assert _calls(tmp_path, seat) == 0, seat
+
+    # The first review again, the project allowing only Anthropic and OpenAI: Codex is spent and the call never
+    # moves to the third seat, outside the list; it waits for Codex. Without the list it moves to the third seat.
+    _fresh_state(tmp_path, monkeypatch, "only")
+    _fake(tmp_path, "claude", BUILT)
+    _fake(tmp_path, "codex", CODEX_QUOTA)
+    _fake(tmp_path, "third", THIRD_OK)
+    listed = _role().ask(
+        "review",
+        PROMPT,
+        cwd=tree,
+        authors=("anthropic",),
+        only=frozenset({"anthropic", "openai"}),
+    )
+    assert listed.state == "wait", listed
+    assert listed.code == "paused", listed
+    assert "codex" in listed.why, listed
+    assert _calls(tmp_path, "codex") == 1
+    assert _calls(tmp_path, "third") == 0, "a call moved to a seat outside the list"
+    assert _calls(tmp_path, "claude") == 0, "a review went to the branch's own family"
+    _fresh_state(tmp_path, monkeypatch, "unlisted")
+    _fake(tmp_path, "codex", CODEX_QUOTA)
+    _fake(tmp_path, "third", THIRD_OK)
+    moved = _role().ask("review", PROMPT, cwd=tree, authors=("anthropic",))
+    assert (moved.state, moved.seat) == ("ok", "third"), moved
+    assert _calls(tmp_path, "codex") == 1
+    assert _calls(tmp_path, "third") == 1
 
 
 def _wants_findings(answer: dict[str, object]) -> list[str]:

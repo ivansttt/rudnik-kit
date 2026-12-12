@@ -11,10 +11,23 @@ import os
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 
-from rudnik import cli, creds, feature, plan, review, role, route, spec
+from rudnik import (
+    cli,
+    conf,
+    creds,
+    detect,
+    feature,
+    plan,
+    project,
+    review,
+    role,
+    route,
+    spec,
+)
 
 from rudnik.handover import _host_git, _repo_git, give, install, setup, take  # noqa: F401  # pyright: ignore[reportPrivateUsage]  # isort: skip
 
@@ -35,7 +48,8 @@ def round(f: feature.Feature) -> str:
             os.unlink("index.lock", dir_fd=git)
         finally:
             os.close(git)
-    give(f)
+    give(f)  # fetches origin, so the list is main's as it stands
+    only = project.families(f.project)
     if f.status.get("set_up") is not True:
         why = setup(f, f.tree, f.deps / "build")
         if why is not None:
@@ -46,7 +60,7 @@ def round(f: feature.Feature) -> str:
         code, _, why = str(status.pop("mend", "")).partition(" ")
     if code and (said := plan.mend(f, why, code)) != "again":
         return said
-    review.read(f)
+    review.read(f, only)
     status = f.status
     sessions = _sessions(status)
     ask = partial(
@@ -57,8 +71,10 @@ def round(f: feature.Feature) -> str:
         sessions=sessions,
         started=lambda choice: _let_write(f, choice),
         record=lambda fields: f.log("call", **fields),
+        only=only,
     )
     got = ask(_build_prompt(f.spec, status), authors=tuple(_words(status, "authors")))
+    got = replace(got, why=project.held(f.project, only, got.code, got.why))
     head = take(f)
     for lock in [e.load() for e in cli.plugins(cli.PLUGIN_JUDGES) if e.name == "lock"]:
         head = lock.mended(f, head, ask) if got.state == "ok" else head
@@ -105,7 +121,16 @@ def _build_prompt(name: str, status: feature.Status) -> str:
             f"If a test the spec names cannot pass, write {feature.HANDOFF}/{BLOCKED} saying what you tried, and stop.",
             "Never weaken, skip or delete a test.",
         ]
-    return "\n\n".join([*_words(status, "rulings"), *body])
+    return "\n\n".join([*_words(status, "rulings"), *body, _clock()])
+
+
+def _clock() -> str:
+    """The limit a round's timeout is made of, rounded down so the words never promise time past the cut (spec 398)."""
+    limit = conf.limit("build", "minutes", default=detect.BUILD_MINUTES)
+    # Rounded from the minutes as set: a huge limit times 60 overflows to inf.
+    minutes = int(limit)
+    span = f"{minutes} minutes" if minutes else f"{int(limit * 60)} seconds"
+    return f"This round is cut at {span}: commit what stands before then."
 
 
 def _let_write(f: feature.Feature, choice: route.Choice) -> None:

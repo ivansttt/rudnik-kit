@@ -30,7 +30,7 @@ A feature stopped at a fault of the kit (stop code `kit`, spec 320). What the st
 Fault: {sig}
 
 ## Acceptance
-- [ ] a new test reproduces the fault: it fails at the base and passes with the fix
+- [ ] an existing walk goes on to reproduce the fault, a new test only where no walk reaches it: it fails at the base and passes with the fix
 
 ## Files
 -

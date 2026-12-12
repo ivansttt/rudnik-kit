@@ -182,15 +182,39 @@ def test_stop_by_hand_ends_the_child_and_no_tick_starts_another(
         _ = _one_stop(box, wrong, claim)
         assert box.line(wrong) == [BOX, "stopped", claim, *WHY.split()], box.line(wrong)
 
-        # `retry <spec>` lifts the stop, and the next tick starts the builder.
-        code, said = _hand(box, "retry", wrong)
+        # `retry <spec>` lifts the stop and says so on stdout (spec 397), and the next tick starts the builder.
+        _ = capsys.readouterr()
+        code = cli.main(["retry", wrong])
+        out, said = capsys.readouterr()
         assert code == 0, said
+        assert (
+            out
+            == f"{wrong}: retried on {BOX}: its stop is lifted, and this box takes it up at its next tick\n"
+        ), out
         assert box.line(wrong) == [BOX, "building", claim], box.line(wrong)
         _ = box.step()
         assert box.started(wrong) == 2, box.starts.read_text("utf-8")
         assert box.called("claude", wrong) == 2, box.model_calls()
         assert box.status(wrong).get("stopped") is None, box.status(wrong)
         assert box.line(taken) == [OTHER_BOX, "stopped", OTHER_CLAIM, *WHY.split()]
+
+        # `retry` of the spec the other box holds stopped travels on its line with the note, and says so (spec 397).
+        _ = capsys.readouterr()
+        code = cli.main(["retry", taken, "try", "the", "other", "way"])
+        out, said = capsys.readouterr()
+        assert code == 0, said
+        assert out == (
+            f"{taken}: retry written on its line for {OTHER_BOX}: that box lifts its stop at its next tick, with your note\n"
+        ), out
+        assert box.line(taken) == [
+            OTHER_BOX,
+            "retry",
+            OTHER_CLAIM,
+            "try",
+            "the",
+            "other",
+            "way",
+        ]
 
         # A name that two projects hold is refused, with both `<project>/<spec>` forms.
         second = kit.remote(

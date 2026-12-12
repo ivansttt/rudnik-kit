@@ -148,6 +148,28 @@ def settings(project: str) -> dict[str, object]:
     return table
 
 
+NOT_FAMILIES = "families is not a list of family names"
+
+
+def families(project: str) -> frozenset[str] | None:
+    """The families `.rudnik.toml` at origin/main lets the project's code reach (spec 399); None when it names none."""
+    names = settings(project).get("families") if show(project, SETTINGS) else None
+    if names is None:
+        return None
+    listed: list[object] = names if isinstance(names, list) else []  # pyright: ignore[reportUnknownVariableType]
+    words = frozenset(n for n in listed if isinstance(n, str) and n)
+    if not listed or any(not isinstance(n, str) or not n for n in listed):
+        raise cli.Refused(f"{project}: {SETTINGS} at origin/main: {NOT_FAMILIES}")
+    return words
+
+
+def held(project: str, only: frozenset[str] | None, code: str, why: str) -> str:
+    """A `one-family` wait's words, led by the project's list when the list is what holds it (spec 399)."""
+    if only is None or code != "one-family":
+        return why
+    return f"{project}: {SETTINGS} allows only {', '.join(sorted(only))}: {why}"
+
+
 def _token(project: str) -> str | None:
     path = conf.config_path() / "tokens" / project
     if not path.is_file():

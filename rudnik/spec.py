@@ -1,6 +1,7 @@
 """The one reader of a spec's text: its sections, files, waits, size, boxes and tests."""
 
 import re
+from itertools import takewhile
 
 _HEADING = "## "
 _SIZE_DIGITS = (
@@ -43,16 +44,21 @@ def section(text: str, name: str) -> list[str]:
     return lines
 
 
-def _bullets(text: str, name: str, bare: re.Pattern[str]) -> list[str]:
+def _bullets(text: str, name: str, bare: re.Pattern[str], cut: str = "") -> list[str]:
     """Each `- ` bullet's first word in a section, backticks removed; a lone `-`, or `- -` (none), gives nothing.
-    An unindented line whose first word is bare (a path, a slug) gives that word too; prose, nothing (spec 337)."""
+    An unindented line whose first word is bare (a path, a slug) gives that word too; prose, nothing (spec 337).
+    With `cut`, a line is a list cut at it: every piece's first word while it is bare (spec 396)."""
     words: list[str] = []
     for line in section(text, name):
         parts = line.split()
-        if len(parts) > 1 and parts[0] == "-" and parts[1] != "-":
-            words.append(parts[1].strip("`"))
-        elif parts and line == line.lstrip() and bare.fullmatch(parts[0].strip("`")):
-            words.append(parts[0].strip("`"))
+        bullet = len(parts) > 1 and parts[0] == "-" and parts[1] != "-"
+        if not bullet and line != line.lstrip():
+            continue
+        body = line.lstrip()[1:] if bullet else line
+        pieces = body.split(cut) if cut else [body]
+        firsts = [(piece.split() or [""])[0].strip("`") for piece in pieces]
+        named = list(takewhile(bare.fullmatch, firsts))
+        words.extend(named or ([parts[1].strip("`")] if bullet else []))
     return words
 
 
@@ -61,7 +67,7 @@ def files(text: str) -> list[str]:
 
 
 def depends(text: str) -> list[str]:
-    return _bullets(text, "Depends on", _SLUG)
+    return _bullets(text, "Depends on", _SLUG, ",")
 
 
 def size(text: str) -> int | None:

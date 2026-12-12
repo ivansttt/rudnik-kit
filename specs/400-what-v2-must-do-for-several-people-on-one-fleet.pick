@@ -1,0 +1,10 @@
+records 7c6ba27eeeecf028e8f67db7c4d682e5f9713cb7
+tests/test_conf.py  its record names docs/design/product.md
+tests/test_module_budget.py  its record names tests/test_readme_report.py
+tests/test_privacy.py  its record names docs/design/product.md
+tests/test_privacy_notes.py  its record names docs/design/product.md
+tests/test_readme.py  its record names tests/test_readme_report.py
+tests/test_readme_report.py  the spec names it
+tests/test_rehearse.py  its record names docs/design/product.md
+tests/test_rehearse_plea_judged.py  its record names docs/design/product.md
+tests/test_sandbox.py  its record names tests/test_readme_report.py

@@ -1,0 +1,20 @@
+records 893038ef4493ea9a7130848d324ece60db81252a
+tests/test_conf.py  its record names tests/test_privacy.py
+tests/test_install.py  its record names tools/privacy.py
+tests/test_install_check.py  its record names tools/privacy.py
+tests/test_install_source.py  its record names tools/privacy.py
+tests/test_module_budget.py  its record names tests/test_privacy.py
+tests/test_privacy.py  the spec names it
+tests/test_privacy_commits.py  its record names tools/privacy.py
+tests/test_privacy_commits_config.py  its record names tools/privacy.py
+tests/test_privacy_edges.py  its record names tools/privacy.py
+tests/test_privacy_notes.py  its record names tools/privacy.py
+tests/test_privacy_specs.py  the spec names it
+tests/test_privacy_specs_folder.py  its record names tests/test_privacy_specs.py
+tests/test_readme.py  its record names tools/privacy.py
+tests/test_rehearse.py  its record names tests/test_privacy.py
+tests/test_rehearse_plea_judged.py  its record names tests/test_privacy.py
+tests/test_release.py  its record names tools/privacy.py
+tests/test_report.py  its record names tools/privacy.py
+tests/test_sandbox.py  its record names tests/test_privacy.py
+tests/test_update_switch.py  its record names tools/privacy.py

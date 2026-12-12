@@ -62,8 +62,11 @@ class _Ask:
     faults: list[str]
 
 
-def _seats(rows: conf.Table, versions: bool = True) -> dict[str, conf.Table]:
-    """The seats found now, each with its vendor row under it, its yes (quota.answer) and config.toml's [seats.<name>] over it."""
+def _seats(
+    rows: conf.Table, versions: bool = True, only: frozenset[str] | None = None
+) -> dict[str, conf.Table]:
+    """The seats found now, each with its vendor row under it, its yes (quota.answer) and config.toml's [seats.<name>] over it;
+    with `only`, just those whose family is in it (spec 399)."""
     mine = conf.mine().get("seats", {})
     mine = mine if conf.is_table(mine) else {}
     here: dict[str, conf.Table] = {}
@@ -76,13 +79,17 @@ def _seats(rows: conf.Table, versions: bool = True) -> dict[str, conf.Table]:
             **quota.answer(name),
             **(over if conf.is_table(over) else {}),
         }
-    return here
+    if only is None:
+        return here
+    return {name: row for name, row in here.items() if row.get("family") in only}
 
 
-def seats_here(*, versions: bool = True) -> dict[str, conf.Table]:
-    """The seats as routing sees them now: found, under their vendor rows, under config.toml.
+def seats_here(
+    *, versions: bool = True, only: frozenset[str] | None = None
+) -> dict[str, conf.Table]:
+    """The seats as routing sees them now: found, under their vendor rows, under config.toml, kept to `only`'s families.
     Without versions no binary is run: a reader that must answer at once (spec 028) asks none."""
-    return _seats(seats.table(), versions)
+    return _seats(seats.table(), versions, only)
 
 
 class DuplicateKeyError(ValueError):
@@ -314,6 +321,7 @@ def ask(
     sessions: dict[str, str] | None = None,
     started: Started | None = None,
     record: Record | None = None,
+    only: frozenset[str] | None = None,
 ) -> Result:
     """Ask role's best usable seat, moving on an outage and never on a bad answer; `wait` when none is left."""
     if role not in ROLES:
@@ -334,7 +342,7 @@ def ask(
         [],
     )
     rows = seats.table()
-    here = _seats(rows)
+    here = _seats(rows, only=only)
     ranks = route.load_ranks()
     left: Mapping[str, float] = {
         name: r.left for name, r in quota.readings(time.time()).items()

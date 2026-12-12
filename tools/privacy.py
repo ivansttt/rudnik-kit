@@ -161,11 +161,16 @@ def note_rules(line: str) -> Iterator[str]:
     return (rule for rule, pattern in checks if pattern.search(line))
 
 
+EDGE = r"(?!(?<=[^\W_])[^\W_])"  # no letter or digit of a match touches one outside it
+
+
 def _pattern(entry: str) -> re.Pattern[str]:
-    try:
-        return re.compile(entry, re.IGNORECASE)
-    except re.error:
-        return re.compile(re.escape(entry), re.IGNORECASE)
+    for form in (f"{EDGE}(?:{entry}){EDGE}", entry):
+        try:
+            return re.compile(form, re.IGNORECASE)
+        except re.error:
+            pass
+    return re.compile(f"{EDGE}(?:{re.escape(entry)}){EDGE}", re.IGNORECASE)
 
 
 def load_private_list(words: str | None = None) -> list[re.Pattern[str]] | None:

@@ -1,0 +1,23 @@
+records 1dd2ebe4e4135ad63ab59dcb8d048006d0122356
+tests/test_alerts_stop.py  its record names rudnik/verbs/retry.py
+tests/test_alerts_webpush.py  its record names rudnik/verbs/retry.py
+tests/test_board.py  its record names rudnik/verbs/retry.py
+tests/test_board_answer.py  its record names rudnik/verbs/retry.py
+tests/test_board_logs.py  its record names rudnik/verbs/retry.py
+tests/test_cli.py  its record names rudnik/verbs/retry.py
+tests/test_conf.py  its record names rudnik/verbs/retry.py
+tests/test_hand.py  its record names rudnik/verbs/retry.py
+tests/test_module_budget.py  its record names rudnik/verbs/retry.py
+tests/test_note.py  its record names rudnik/verbs/retry.py
+tests/test_plugins.py  its record names rudnik/verbs/retry.py
+tests/test_plugins_skipped.py  its record names rudnik/verbs/retry.py
+tests/test_privacy.py  its record names rudnik/verbs/retry.py
+tests/test_privacy_notes.py  its record names rudnik/verbs/retry.py
+tests/test_readme.py  its record names rudnik/verbs/retry.py
+tests/test_rehearse.py  its record names rudnik/verbs/retry.py
+tests/test_rehearse_plea_judged.py  its record names rudnik/verbs/retry.py
+tests/test_remove.py  its record names tests/test_stop_by_hand.py
+tests/test_report.py  its record names rudnik/verbs/retry.py
+tests/test_sandbox.py  its record names rudnik/verbs/retry.py
+tests/test_stop_by_hand.py  the spec names it
+tests/test_withdraw.py  its record names rudnik/verbs/retry.py

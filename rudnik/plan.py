@@ -217,7 +217,10 @@ def _ask(name: str, prompt: str, check: role.Check) -> role.Result:
         )
         project.out(tree, "checkout", "-q", "--detach", "FETCH_HEAD")
         box = creds.box(tree, "read", homes, "plan")
-        return role.ask("plan", prompt, cwd=tree, check=check, box=box, sessions={})
+        only = project.families(name)
+        return role.ask(
+            "plan", prompt, cwd=tree, check=check, box=box, sessions={}, only=only
+        )
 
 
 class _Run:

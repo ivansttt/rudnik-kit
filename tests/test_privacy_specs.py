@@ -14,13 +14,13 @@ TOOL = ROOT / "tools" / "privacy.py"
 # The five entries of the spec's grep, the older kit's name (spec 370) and the release's trial word (spec 377), each a pattern
 # that never matches its own text.
 PRIVATE = (
-    "okn[o]-",
-    "[Š]ef",
-    "buldoze[r]",
-    "fleet.s sea[t]",
-    "private flee[t]",
-    "fleet-ki[t]",
-    "p[i]lot",
+    r"\w*okn[o]-\w*",
+    r"\w*[Š]ef\w*",
+    r"\w*buldoze[r]\w*",
+    r"\w*fleet.s sea[t]\w*",
+    r"\w*private flee[t]\w*",
+    r"\w*fleet-ki[t]\w*",
+    r"\w*p[i]lot\w*",
 )
 
 # The folder the walk reads, opened at collection: the gate's load record of a unit names what its process opened, and one

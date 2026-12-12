@@ -59,6 +59,7 @@ ticks and reads the core's ledger; the core does not change for it (spec 037 is 
 | analysers | Static analysis before the review, where only new findings block. This is rudnik-review: it is published as its own repository once its measurement passes, and plugs in here. The core runs without it. |
 | lock | A spec's tests written first by a session of their own and frozen before the build. |
 | update | A box follows the kit's newest release and puts the old one back when its self-check is red. |
+| people | Several people on one fleet, each seeing it as their own: designed in people.md, not built. |
 
 Specs 89 to 108 build them, each a port of a rule the private kit already runs; a plug-in that needs a seam
 the core lacks has that seam's spec first.

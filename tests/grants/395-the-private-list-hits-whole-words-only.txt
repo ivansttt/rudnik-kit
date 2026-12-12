@@ -1,0 +1,1 @@
+tools +5 privacy.py: a private-list entry hits only as a whole word, wrapped in one edge

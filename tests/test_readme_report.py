@@ -1,6 +1,8 @@
 """The README, the only page a tester holds, names `rudnik report`; the package's description is that README, not a design doc that says nothing is built."""
 
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -27,6 +29,44 @@ def test_the_readme_names_the_report_and_the_package_reads_it():
     )
     assert not any("Nothing here is built" in line for line in head), (
         "product.md still says nothing is built"
+    )
+
+    # Spec 400: v2's several people on one fleet are a design page, not code, and product.md's v2 table points at it.
+    people = ROOT / "docs/design/people.md"
+    assert people.is_file(), "docs/design/people.md does not exist"
+    lines = people.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# Several people on one fleet (v2, not built)", lines[:1]
+    assert len(lines) > 2 and lines[2].startswith(
+        "Status: design only. Nothing on this page is built."
+    ), lines[:3]
+    headings = [line for line in lines if re.match(r"## \d+\. ", line)]
+    assert headings == [
+        "## 1. A person, and whose a spec is",
+        "## 2. A person's own accounts and keys",
+        "## 3. A fair share of the slots",
+        "## 4. Act only on your own work",
+        "## 5. The board, cut a person",
+    ], headings
+    rows = [
+        line
+        for line in (ROOT / "docs/design/product.md")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.startswith("| people |")
+    ]
+    assert rows and "people.md" in rows[0], (
+        f"product.md has no `| people |` row naming people.md: {rows}"
+    )
+    privacy = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "privacy.py"), "docs/design/people.md"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+    )
+    assert privacy.returncode == 0 and privacy.stdout == "", (
+        privacy.stdout + privacy.stderr
     )
 
 

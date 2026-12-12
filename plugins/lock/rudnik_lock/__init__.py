@@ -305,6 +305,7 @@ def _written(name: str, each: str, text: str, main_commit: str, clone: Path) -> 
         _prompt(each, text, paths, _refusals(name, each)[1]),
         cwd=tree,
         box=creds.box(tree, "build", folder / "homes", "lock"),
+        only=project.families(name),
     )
     miss = _Wait if got.state == "wait" else _Refusal
     if got.state != "ok":

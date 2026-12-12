@@ -1,4 +1,4 @@
-next 395
+next 402
 261-split-page-html withdrawn (page.html is one HTML and script document whose specs change lines in place, not a list of entries: a fragment cannot replace act or specRow; 256 and 257 go back to page.html, two ready specs on it)
 177-doctor-names-a-seat-not-set-up-without-failing-a-box-that-builds landed 73a44831aa16
 163-split-readme-md withdrawn (a chain split of README.md: a prose document is no list, kit spec 1992; its three specs wait a round each; 19 Nov 2026)
@@ -389,3 +389,10 @@ next 395
 392-a-company-box-gets-its-ubuntu-lines-beside-archs landed 220d4e6ebffe
 393-release-0-4-4 landed 4a5daefdca64
 394-a-company-box-restarts-its-board-and-joins-kvm landed df1142f6f706
+395-the-private-list-hits-whole-words-only landed 6399f148d777
+396-a-depends-on-line-is-read-whole landed bac66ebfb7a0
+397-retry-says-what-it-did landed 8c0c1a0d67be
+398-a-builder-is-told-its-clock landed 0b320978b50a
+399-a-project-names-the-only-families-its-code-may-reach landed 9c66258eeffb
+400-what-v2-must-do-for-several-people-on-one-fleet landed 8070f5c85f47
+401-release-0-5-0 landed 744d044e8908

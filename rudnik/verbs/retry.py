@@ -12,12 +12,16 @@ def main(args: list[str]) -> int:
     if not args:
         raise cli.Refused("retry takes a spec and, when you like, a note")
     note = " ".join(args[1:])
+    noted = ", with your note" if note else ""
     name, spec = named(args[0])
     f = Feature(name, spec)
     status = _status(name, spec)
     held = order.read(project.main(name)).held(spec)
     if _owes_record(status) and held is None:
         _finish(f, note)
+        print(
+            f"{spec}: on main already: this box writes its landed record at its next tick"
+        )
         return 0
     if status is None or held is None or held[2] != status.get("claim"):
         travel(
@@ -26,6 +30,10 @@ def main(args: list[str]) -> int:
             held,
             "stopped",
             lambda lines, claim: lines.retry(spec, claim, note),
+        )
+        holder = held[0] if held else ""  # travel refuses a line no box holds
+        print(
+            f"{spec}: retry written on its line for {holder}: that box lifts its stop at its next tick{noted}"
         )
         return 0
     claim = status.get("claim")
@@ -40,6 +48,9 @@ def main(args: list[str]) -> int:
             f"{spec} no longer carries claim {claim}: its line reads {_line(name, spec)}"
         )
     stops.lift(f, note)
+    print(
+        f"{spec}: retried on {stops.BOX}: its stop is lifted, and this box takes it up at its next tick{noted}"
+    )
     return 0
 
 

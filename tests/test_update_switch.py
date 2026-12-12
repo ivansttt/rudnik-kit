@@ -355,6 +355,20 @@ def test_the_loop_switches_a_proved_release_when_idle_and_puts_back_a_red_one(
     assert privacy.returncode == 0, privacy.stdout + privacy.stderr
 
 
+FAMILIES = """## 0.5.0 — 12 Dec 2026
+
+- A project names the only model families its code may reach: `families = ["anthropic", "local"]` in `.rudnik.toml` keeps
+  every build, review and plan call of that project on seats of those families, and a list that leaves one family holds
+  the project and says so. Unset, nothing changes.
+- A build round is told its clock: each prompt says the minutes the round is cut at, so a builder commits before the cut.
+- `rudnik retry` says what it did: retried on this box, or written on the spec's line for the box that holds it.
+- A spec that names several specs on one `## Depends on` line, with commas between, waits for each of them; before, it
+  waited for ever or was taken early.
+- A fault spec the kit writes asks for an existing walk to go on, a new test only where none reaches the fault.
+- The release's private list hits whole words only, so a short entry no longer refuses a harmless longer word.
+- docs/design/people.md says what a later version must do for several people on one fleet. It is a design; none of it is built.
+"""
+
 UBUNTU = """## 0.4.4 — 11 Dec 2026
 
 - The lock counts only the tests its writer wrote: a spec that names a test file main already holds tests in is locked, where
@@ -487,7 +501,7 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
     unchanged one. Spec 387: the kit says 0.4.2, whose section opens CHANGELOG.md above 0.4.1's
     unchanged one. Spec 390: the kit says 0.4.3, whose section opens CHANGELOG.md above 0.4.2's
     unchanged one. Spec 393: the kit says 0.4.4, whose section opens CHANGELOG.md above 0.4.3's
-    unchanged one."""
+    unchanged one. Spec 401: the kit says 0.5.0, whose section opens CHANGELOG.md above 0.4.4's unchanged one."""
     version = subprocess.run(
         [
             sys.executable,
@@ -500,21 +514,21 @@ def test_the_kit_says_0_2_0_and_update_prints_its_changelog_section(
         timeout=50,
         check=True,
     ).stdout
-    assert version == "0.4.4\n", version
+    assert version == "0.5.0\n", version
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert changelog.splitlines()[2] == "## 0.4.4 — 11 Dec 2026", changelog
+    assert changelog.splitlines()[2] == "## 0.5.0 — 12 Dec 2026", changelog
     assert (
         changelog
-        == f"# Changelog\n\n{UBUNTU}\n{VERIFIER}\n{COMPANY}\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
+        == f"# Changelog\n\n{FAMILIES}\n{UBUNTU}\n{VERIFIER}\n{COMPANY}\n{FIXES}\n{NETWORK}\n{MINOR}\n{NEXT}\n{PATCH}\n{RELEASE}\n{FIRST}"
     ), changelog
 
     update = importlib.import_module(kit.plugin("update", tmp_path, monkeypatch))
     monkeypatch.chdir(ROOT)
+    families = [line for line in FAMILIES.splitlines()[1:] if line.strip()]
+    assert update._notes(Path("."), "v0.5.0") == families
     ubuntu = [line for line in UBUNTU.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.4.4") == ubuntu
-    verifier = [line for line in VERIFIER.splitlines()[1:] if line.strip()]
-    assert update._notes(Path("."), "v0.4.3") == verifier
     network = [line for line in NETWORK.splitlines()[1:] if line.strip()]
     assert update._notes(Path("."), "v0.4.0") == network
     minor = [line for line in MINOR.splitlines()[1:] if line.strip()]

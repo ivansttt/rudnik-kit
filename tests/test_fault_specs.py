@@ -85,6 +85,10 @@ def test_a_kit_stop_becomes_one_ready_fault_spec_and_its_shape_again_adds_none(
     assert text.startswith(f"# 004 — fault: {SIGNATURE}\n"), text
     assert f"\nFault: {SIGNATURE}\n" in text and "after 40 s" in text, text
     assert spec.files(text) == [] and spec.depends(text) == [], text
+    # Its box asks an existing walk to go on, a new test only where none reaches the fault (spec 398).
+    acceptance = text.partition("\n## Acceptance\n")[2].partition("\n## ")[0]
+    assert "an existing walk goes on to reproduce the fault" in acceptance, text
+    assert "a new test reproduces" not in text, text
     assert take._free(cut, order.read(project.main(box.name)), read)  # pyright: ignore[reportPrivateUsage]
 
     # The same shape of fault on another feature, other numbers, a decimal among them: its spec stands open, and none

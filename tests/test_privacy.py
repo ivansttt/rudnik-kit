@@ -77,6 +77,14 @@ def test_a_planted_private_detail_is_refused_by_its_rule_and_a_clean_tree_passes
     }
     for name, (_, text) in planted.items():
         (work / name).write_text("notes\nsee " + text + " here\n", encoding="utf-8")
+    # The word glued inside a longer word, or with an s after it, is no hit; between `_` and `-2` it stands whole and is one.
+    glued = {
+        "inside.md": f"lib{word}1",
+        "tail.md": f"{word}s",
+        "edge.md": f"_{word}-2",
+    }
+    for name, text in glued.items():
+        (work / name).write_text(f"notes\nsee {text} here\n", encoding="utf-8")
     # A word of a second list, on line 2 of a file no rule of the first list refuses.
     other = "quorvesk"
     (work / "roster.md").write_text(f"notes\nsee {other} here\n", encoding="utf-8")
@@ -94,6 +102,7 @@ def test_a_planted_private_detail_is_refused_by_its_rule_and_a_clean_tree_passes
     expected = sorted(
         [f"{name}:2: {rule}" for name, (rule, _) in planted.items()]
         + [f"{ref_dir}/kit/notes.md:0: reference", "blob.bin:0: binary"]
+        + ["edge.md:2: private-list"]
     )
     assert hit.stdout.splitlines() == expected, out
     assert word not in out.lower(), out
@@ -104,7 +113,7 @@ def test_a_planted_private_detail_is_refused_by_its_rule_and_a_clean_tree_passes
     assert missing.returncode == 2, missing.stdout + missing.stderr
     assert len(missing.stderr.strip().splitlines()) == 1, missing.stderr
 
-    # --words names the list instead: the environment's list is not read, so plan.md's word is no hit,
+    # --words names the list instead: the environment's list is not read, so plan.md's and edge.md's word is no hit,
     # the second list's word is, and the other rules still run. Neither word is printed.
     second = tmp_path / "second-words"
     second.write_text(other + "\n", encoding="utf-8")
@@ -112,7 +121,7 @@ def test_a_planted_private_detail_is_refused_by_its_rule_and_a_clean_tree_passes
     out = named.stdout + named.stderr
     assert named.returncode == 1, out
     instead = sorted(
-        [line for line in expected if not line.startswith("plan.md:")]
+        [line for line in expected if not line.startswith(("plan.md:", "edge.md:"))]
         + ["roster.md:2: private-list"]
     )
     assert named.stdout.splitlines() == instead, out
@@ -124,7 +133,9 @@ def test_a_planted_private_detail_is_refused_by_its_rule_and_a_clean_tree_passes
     assert len(absent.stderr.strip().splitlines()) == 1, absent.stderr
 
     # The same tree without the planted files passes, with the list and with none at all.
-    _git(env, work, "rm", "-q", "-r", *planted, ref_dir, "blob.bin", "roster.md")
+    _git(
+        env, work, "rm", "-q", "-r", *planted, *glued, ref_dir, "blob.bin", "roster.md"
+    )
     _git(env, work, "commit", "-q", "-m", "unplant")
     passed = _check(env, work)
     assert passed.returncode == 0, passed.stdout + passed.stderr

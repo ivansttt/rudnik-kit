@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — 12 Dec 2026
+
+- A project names the only model families its code may reach: `families = ["anthropic", "local"]` in `.rudnik.toml` keeps
+  every build, review and plan call of that project on seats of those families, and a list that leaves one family holds
+  the project and says so. Unset, nothing changes.
+- A build round is told its clock: each prompt says the minutes the round is cut at, so a builder commits before the cut.
+- `rudnik retry` says what it did: retried on this box, or written on the spec's line for the box that holds it.
+- A spec that names several specs on one `## Depends on` line, with commas between, waits for each of them; before, it
+  waited for ever or was taken early.
+- A fault spec the kit writes asks for an existing walk to go on, a new test only where none reaches the fault.
+- The release's private list hits whole words only, so a short entry no longer refuses a harmless longer word.
+- docs/design/people.md says what a later version must do for several people on one fleet. It is a design; none of it is built.
+
 ## 0.4.4 — 11 Dec 2026
 
 - The lock counts only the tests its writer wrote: a spec that names a test file main already holds tests in is locked, where

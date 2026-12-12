@@ -125,3 +125,22 @@ def test_a_hand_written_spec_waits_for_a_building_spec_on_its_bare_file_lines() 
 
     assert spec.files(HAND) == ["rudnik/shared.py", "tests/test_shared.py"]
     assert spec.depends(HAND) == ["101-the-landed-one"]
+
+    both = ["101-the-landed-one", "100-the-building-one"]
+    waits = "- 101-the-landed-one, 100-the-building-one"
+    assert spec.depends(f"## Depends on\n{waits}\n") == both
+    bare = "101-the-landed-one,100-the-building-one   # both"
+    assert spec.depends(f"## Depends on\n{bare}\n") == both
+    aside = "- `101-the-landed-one` (as 100-the-building-one, said)"
+    assert spec.depends(f"## Depends on\n{aside}\n") == ["101-the-landed-one"]
+    prose = "Spec 101-the-landed-one, then 100-the-building-one."
+    assert spec.depends(f"## Depends on\n{prose}\n") == []
+
+    listed = f"# Listed\n\n## Files\n- rudnik/listed.py\n\n## Depends on\n{waits}\n"
+    read = {f"specs/{ready}.md": listed}.get
+    assert not take._free(ready, lines("landed abc123def456"), read)
+    landed = order.Order(
+        f"next 103\n100-the-building-one landed abc123def456\n"
+        f"101-the-landed-one landed abc123def456\n{ready} ready\n"
+    )
+    assert take._free(ready, landed, read)

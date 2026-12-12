@@ -246,6 +246,7 @@ def run(f: Feature) -> tuple[str, Record | None]:
             check=check,
             box=creds.box(clone, "read", f.homes, "review"),
             record=lambda attempt: f.log("call", **attempt),
+            only=project.families(f.project),
         )
         if not line:
             got = ask(prompt, authors=authors)
@@ -287,12 +288,12 @@ def _verified(got: role.Result, said: str) -> role.Result:
     return replace(got, state="unconfirmed", why=f"the verifier {model}: {why}")
 
 
-def read(f: Feature) -> None:
+def read(f: Feature, only: frozenset[str] | None = None) -> None:
     """Once a feature, unless config.toml's [review] spec is false: a family other than the builder's reads the spec before
     the first build, and its holes become the builder's ruling (spec 264). An outage or a bad answer reads no hole."""
     if "read" in f.status or not opted("spec", True):
         return
-    builders = route.choices("build", role.seats_here(), route.load_ranks())
+    builders = route.choices("build", role.seats_here(only=only), route.load_ranks())
     text = project.show(f.project, f"specs/{f.spec}.md") or ""
     got = role.ask(
         "review",
@@ -302,6 +303,7 @@ def read(f: Feature) -> None:
         check=check,
         box=creds.box(f.tree, "read", f.homes, "review"),
         record=lambda attempt: f.log("call", **attempt),
+        only=only,
     )
     holes = _findings(got.answer)[0] if got.state == "ok" and got.answer else []
     with f.hold() as status:
@@ -329,6 +331,7 @@ def heard(f: Feature, red: str, units: list[str]) -> str:
         check=_verdict,
         box=creds.box(f.tree, "read", f.homes, "review"),
         record=lambda attempt: f.log("call", **attempt),
+        only=project.families(f.project),
     )
     said = (got.answer or {}) if got.state == "ok" else {}
     why = _one_line(said.get("why", ""))

@@ -1,0 +1,1 @@
+rudnik +11 retry says on stdout what it did, each of its three ways out

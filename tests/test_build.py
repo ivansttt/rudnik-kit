@@ -45,6 +45,7 @@ SMALL = "901-a-small-feature-of-the-kit"
 LINKED = "902-a-feature-whose-git-is-a-link"
 RULING = "Ruling of the owner: keep every name in Serbian."
 BRIEF = "The gate was red: test_feature failed on line 3."
+CLOCK = "This round is cut at 30 minutes: commit what stands before then."
 BLOCKED_TEXT = "test_feature needs the network, which the sandbox has none of"
 IDENTITY = "-c user.name='Kit Builder' -c user.email=builder@example.invalid"
 KIT_IDENTITY = "rudnik <rudnik@localhost>"
@@ -357,6 +358,9 @@ def test_a_round_builds_in_the_tree_and_its_commit_reaches_the_hosts_repository(
     assert f"specs/{SPEC}.md" in first, first
     assert RULING in first, first
     assert first.index(RULING) < first.index(f"specs/{SPEC}.md"), first
+    # The round is told its clock, the limit its timeout is made of, after the spec's path (spec 398).
+    assert first.count(CLOCK) == 1, first
+    assert first.index(f"specs/{SPEC}.md") < first.index(CLOCK), first
     session = _after(_argv(tmp_path, "claude", 1), "--session-id")
     assert session, _argv(tmp_path, "claude", 1)
     assert f.status["authors"] == ["anthropic"], f.status
@@ -383,6 +387,7 @@ def test_a_round_builds_in_the_tree_and_its_commit_reaches_the_hosts_repository(
     later = _prompt(tmp_path, "claude", 1)
     assert BRIEF in later, later
     assert RULING in later and later.index(RULING) < later.index(BRIEF), later
+    assert later.count(CLOCK) == 1 and later.index(BRIEF) < later.index(CLOCK), later
     assert _after(_argv(tmp_path, "claude", 1), "--resume") == session, _argv(
         tmp_path, "claude", 1
     )
@@ -479,6 +484,55 @@ def test_a_round_builds_in_the_tree_and_its_commit_reaches_the_hosts_repository(
     # The round goes on as one whose model commits nothing, and the lock the link points at stays.
     assert _round(build, name, LINKED).startswith("failed")
     assert foreign_lock.is_file(), "a round removed a lock outside its tree"
+
+    # The project allows only OpenAI's models (spec 399): Claude, the box's one builder, is outside the list, and
+    # Codex alone leaves no reviewer of another family, so the round holds as one family and names the list.
+    _fake(tmp_path, "claude", _commit("feature.txt", "listed\n", "outside the list"))
+    _push(
+        env,
+        remote,
+        editor,
+        ".rudnik.toml",
+        _settings(setup_line) + 'families = ["openai"]\n',
+    )
+    held = _round(build, name, SMALL)
+    assert held.startswith("wait"), held
+    assert "one-family" in held, held
+    assert ".rudnik.toml allows only openai: " in held, held
+    assert _calls(tmp_path, "claude") == 0, (
+        "a seat outside the project's list was called"
+    )
+
+    # A list that is no list refuses in the settings' own words, and still no model is asked.
+    _push(
+        env,
+        remote,
+        editor,
+        ".rudnik.toml",
+        _settings(setup_line) + 'families = "openai"\n',
+    )
+    with pytest.raises(cli.Refused, match="families is not a list of family names"):
+        _ = _round(build, name, SMALL)
+    assert _calls(tmp_path, "claude") == 0, (
+        "a seat was called under a list that is no list"
+    )
+
+
+def test_any_limit_the_config_accepts_is_named_rounded_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A huge finite limit times 60 overflows to inf; the prompt still names it (spec 398, review 7a758ca130db).
+    monkeypatch.setenv("RUDNIK_CONFIG", str(tmp_path / "config"))
+    build = _build()
+    for minutes, span in (
+        ("1e307", f"{int(1e307)} minutes"),
+        ("90.9", "90 minutes"),
+        ("0.75", "45 seconds"),
+    ):
+        conf.write_atomic(conf.mine_path(), f"[limits.build]\nminutes = {minutes}\n")
+        prompt: str = build._build_prompt(SPEC, {})  # pyright: ignore[reportAny]
+        clock = f"This round is cut at {span}: commit what stands before then."
+        assert prompt.endswith(f"\n\n{clock}"), prompt
 
 
 def test_every_family_let_write_is_an_author_whatever_became_of_its_attempt(
